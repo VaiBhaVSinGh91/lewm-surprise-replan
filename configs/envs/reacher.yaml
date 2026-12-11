@@ -7,6 +7,12 @@ embed_dim: 192
 seed: 42
 num_envs: 4
 dtype: float16
+eval_goal_mode: online_rollout
+
+# Theoretical Uniform(-1, 1) StandardScaler stats (std = 1/sqrt(3) ≈ 0.57735)
+# used for dmc/reacher_random since the 23.75 GB reacher.tar.zst dataset is skipped.
+action_mean: [0.0, 0.0]
+action_std: [0.57735, 0.57735]
 
 world_kwargs:
   task: qpos_match

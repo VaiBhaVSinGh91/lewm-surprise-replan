@@ -7,6 +7,11 @@ embed_dim: 192
 seed: 42
 num_envs: 4
 dtype: float16
+eval_goal_mode: online_pusht_near_block
+
+# Push-T expert action StandardScaler stats (from latenthorizon/lewm-pusht-pymunk)
+action_mean: [-0.00781, 0.00686]
+action_std: [0.20824, 0.20649]
 
 world_kwargs: {}
 
@@ -30,4 +35,4 @@ eval:
   eval_budget: 50
   max_episode_steps: 100
   img_size: 224
-  eval_goal_mode: online_rollout
+  eval_goal_mode: online_pusht_near_block

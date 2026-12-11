@@ -6,6 +6,7 @@ import json
 import subprocess
 import time
 from collections import deque
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,8 @@ from src.signals import (
 
 STEP_PARQUET_SCHEMA = pa.schema(
     [
+        ('env_name', pa.string()),
+        ('seed', pa.int64()),
         ('env_idx', pa.int64()),
         ('episode_idx', pa.int64()),
         ('step_idx', pa.int64()),
@@ -54,6 +57,52 @@ STEP_PARQUET_SCHEMA = pa.schema(
 )
 
 
+class ActionStandardScaler:
+    """Z-score action scaler compatible with ``WorldModelPolicy`` ``process['action']``."""
+
+    def __init__(
+        self,
+        mean: Sequence[float] | np.ndarray,
+        std: Sequence[float] | np.ndarray,
+    ) -> None:
+        self.mean = np.asarray(mean, dtype=np.float32)
+        self.std = np.asarray(std, dtype=np.float32)
+        if np.any(self.std <= 0):
+            raise ValueError(
+                f'action_std must be strictly positive, got {self.std.tolist()}'
+            )
+
+    def transform(
+        self, x: np.ndarray | torch.Tensor
+    ) -> np.ndarray | torch.Tensor:
+        """Map raw environment actions into normalized world-model space."""
+        if torch.is_tensor(x):
+            mean = torch.as_tensor(self.mean, dtype=x.dtype, device=x.device)
+            std = torch.as_tensor(self.std, dtype=x.dtype, device=x.device)
+            return (x - mean) / std
+        arr = np.asarray(x, dtype=np.float32)
+        return ((arr - self.mean) / self.std).astype(arr.dtype, copy=False)
+
+    def inverse_transform(
+        self, x: np.ndarray | torch.Tensor
+    ) -> np.ndarray | torch.Tensor:
+        """Map normalized CEM actions back into raw environment action bounds."""
+        if torch.is_tensor(x):
+            mean = torch.as_tensor(self.mean, dtype=x.dtype, device=x.device)
+            std = torch.as_tensor(self.std, dtype=x.dtype, device=x.device)
+            return x * std + mean
+        arr = np.asarray(x, dtype=np.float32)
+        return (arr * self.std + self.mean).astype(arr.dtype, copy=False)
+
+
+def build_action_scaler(
+    mean: Sequence[float] | np.ndarray,
+    std: Sequence[float] | np.ndarray,
+) -> ActionStandardScaler:
+    """Construct an ``ActionStandardScaler`` for ``process['action']``."""
+    return ActionStandardScaler(mean=mean, std=std)
+
+
 def build_imagenet_transform(img_size: int = 224) -> transforms.Compose:
     """Build the standard ImageNet pixel/goal transform used by LeWM eval."""
     return transforms.Compose(
@@ -66,6 +115,14 @@ def build_imagenet_transform(img_size: int = 224) -> transforms.Compose:
     )
 
 
+def _resize_if_needed(img: np.ndarray, h: int, w: int) -> np.ndarray:
+    if img.shape[:2] == (h, w):
+        return img
+    from PIL import Image
+
+    return np.array(Image.fromarray(img).resize((w, h), Image.BILINEAR))
+
+
 def generate_online_goals(
     world: swm.World,
     goal_offset_steps: int = 25,
@@ -74,11 +131,15 @@ def generate_online_goals(
 ) -> dict[str, np.ndarray]:
     """Populate reachable ``goal`` images in ``world.infos`` without HDF5 datasets.
 
-    Supports ``swm/PushT-v1`` and ``swm/ReacherDMControl-v0`` (``task='qpos_match'``).
-
-    Returns:
-        A ``goal_snapshot`` dictionary suitable for re-injecting into
-        ``world.infos`` after each ``world.envs.step()`` call.
+    Supported modes:
+      - ``env_default``: Uses the environment's reset-generated ``goal``.
+      - ``online_rollout``: Rolls out ``goal_offset_steps`` moderate correlated
+        actions (used for Reacher; keeps ``qpos`` reachable within ``eval_budget``
+        without ``2*pi`` wrapping) and syncs PushT ``goal_pose``.
+      - ``online_pusht_near_block``: Moves PushT agent near the block, rolls out
+        ``goal_offset_steps`` expert-magnitude actions interacting with the block,
+        and syncs ``goal_pose`` with ``goal_state`` so the green target outline
+        matches the goal image.
     """
     n_envs = world.num_envs
     h, w = world.infos['pixels'].shape[2:4]
@@ -91,10 +152,10 @@ def generate_online_goals(
             )
         return {'goal': world.infos['goal'].copy()}
 
-    if mode != 'online_rollout':
+    if mode not in ('online_rollout', 'online_pusht_near_block'):
         raise ValueError(
             f'Unsupported eval_goal_mode {mode!r}; expected '
-            "'online_rollout' or 'env_default'."
+            "'online_rollout', 'online_pusht_near_block', or 'env_default'."
         )
 
     goals = np.zeros((n_envs, 1, h, w, 3), dtype=np.uint8)
@@ -102,41 +163,78 @@ def generate_online_goals(
 
     for i in range(n_envs):
         raw = world.envs.envs[i].unwrapped
-        # Smooth correlated random exploration produces non-trivial reachable goals.
-        act_seq = np.clip(
-            np.cumsum(
-                rng.normal(
-                    0.0,
-                    0.35,
-                    size=(goal_offset_steps, *raw.action_space.shape),
-                ),
-                axis=0,
-            ),
-            raw.action_space.low,
-            raw.action_space.high,
-        ).astype(raw.action_space.dtype)
 
         if hasattr(raw, '_set_state') and hasattr(raw, '_set_goal_state'):
-            state_0 = raw._get_obs().copy()
-            for act in act_seq:
-                raw.step(act)
+            if mode == 'online_pusht_near_block':
+                # Approach block so s0 starts near interaction range (expert-like).
+                for _ in range(15):
+                    bp = np.array((raw.block.position.x, raw.block.position.y))
+                    ap = np.array((raw.agent.position.x, raw.agent.position.y))
+                    approach = np.clip(
+                        (bp - ap) / raw.action_scale, -0.35, 0.35
+                    ).astype(raw.action_space.dtype)
+                    raw.step(approach)
+                state_0 = raw._get_obs().copy()
+                for _ in range(goal_offset_steps):
+                    bp = np.array((raw.block.position.x, raw.block.position.y))
+                    ap = np.array((raw.agent.position.x, raw.agent.position.y))
+                    act = np.clip(
+                        (bp - ap) / raw.action_scale
+                        + rng.normal(0.0, 0.15, size=raw.action_space.shape),
+                        -0.4,
+                        0.4,
+                    ).astype(raw.action_space.dtype)
+                    raw.step(act)
+            else:
+                state_0 = raw._get_obs().copy()
+                act_seq = np.clip(
+                    np.cumsum(
+                        rng.normal(
+                            0.0,
+                            0.35,
+                            size=(goal_offset_steps, *raw.action_space.shape),
+                        ),
+                        axis=0,
+                    ),
+                    raw.action_space.low,
+                    raw.action_space.high,
+                ).astype(raw.action_space.dtype)
+                for act in act_seq:
+                    raw.step(act)
+
             goal_state = raw._get_obs().copy()
             raw._set_goal_state(goal_state)
-            goal_img = raw.render()
-            if goal_img.shape[:2] != (h, w):
-                from PIL import Image
-
-                goal_img = np.array(
-                    Image.fromarray(goal_img).resize((w, h), Image.BILINEAR)
-                )
+            raw.goal_pose = np.array(
+                [goal_state[2], goal_state[3], goal_state[4]], dtype=np.float64
+            )
+            goal_img = _resize_if_needed(raw.render(), h, w)
             raw._set_state(state_0)
             raw._set_goal_state(goal_state)
             raw._goal = goal_img
             goals[i, 0] = goal_img
-            world.infos['pixels'][i, 0] = raw.render()
+            world.infos['pixels'][i, 0] = _resize_if_needed(raw.render(), h, w)
+            if 'state' in world.infos:
+                world.infos['state'][i, 0] = state_0
+            if 'proprio' in world.infos:
+                world.infos['proprio'][i, 0] = np.concatenate(
+                    (state_0[:2], state_0[-2:])
+                )
             if 'goal_state' in world.infos:
                 world.infos['goal_state'][i, 0] = goal_state
         elif hasattr(raw, 'set_state') and hasattr(raw, 'set_target_qpos'):
+            # Moderate actions avoid multi-revolution qpos wrapping over 25 steps.
+            act_seq = np.clip(
+                np.cumsum(
+                    rng.normal(
+                        0.0,
+                        0.18,
+                        size=(goal_offset_steps, *raw.action_space.shape),
+                    ),
+                    axis=0,
+                ),
+                -0.5,
+                0.5,
+            ).astype(raw.action_space.dtype)
             qpos_0 = np.copy(raw.env.physics.data.qpos)
             qvel_0 = np.copy(raw.env.physics.data.qvel)
             for act in act_seq:
@@ -157,7 +255,7 @@ def generate_online_goals(
                 world.infos['observation'][i, 0] = raw._obs_to_array(obs)
         else:
             raise TypeError(
-                f'Unsupported unwrapped env type {type(raw).__name__} for online_rollout.'
+                f'Unsupported unwrapped env type {type(raw).__name__} for {mode}.'
             )
 
     world.infos['goal'] = goals
@@ -211,6 +309,18 @@ def write_run_meta(meta: dict[str, Any], path: str | Path) -> Path:
     return out_path
 
 
+def _infer_env_name(env: Any) -> str:
+    envs = getattr(env, 'envs', None)
+    if envs:
+        spec = getattr(envs[0], 'spec', None)
+        if spec is not None and getattr(spec, 'id', None):
+            return str(spec.id)
+    spec = getattr(env, 'spec', None)
+    if spec is not None and getattr(spec, 'id', None):
+        return str(spec.id)
+    return 'unknown'
+
+
 class InstrumentedWorldModelPolicy(WorldModelPolicy):
     """WorldModelPolicy with masked CEM replanning and per-step surprise logging."""
 
@@ -221,6 +331,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         config: PlanConfig,
         process: dict[str, Any] | None = None,
         transform: dict[str, Any] | None = None,
+        env_name: str | None = None,
+        episode_seeds: Sequence[int] | None = None,
+        episode_id_offset: int = 0,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -231,6 +344,14 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             **kwargs,
         )
         self.adapter = adapter
+        self._env_name: str | None = env_name
+        self._default_episode_seeds: list[int] | None = (
+            [int(s) for s in episode_seeds]
+            if episode_seeds is not None
+            else None
+        )
+        self._default_episode_id_offset: int = int(episode_id_offset)
+
         self.cached_actions: list[deque[torch.Tensor]] | None = None
         self.cached_z_hat: torch.Tensor | None = None
         self.steps_since_replan: np.ndarray | None = None
@@ -240,6 +361,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
 
         self._env_step_idx: np.ndarray | None = None
         self._episode_idx: np.ndarray | None = None
+        self._episode_seeds: np.ndarray | None = None
         self._next_episode_id: int = 0
         self._z_history: list[deque[torch.Tensor]] = []
         self._act_block_history: list[deque[torch.Tensor]] = []
@@ -254,9 +376,40 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self.cached_actions = self._action_buffer
         self.reset_tracking()
 
-    def reset_tracking(self, clear_records: bool = True) -> None:
+    def reset_tracking(
+        self,
+        clear_records: bool = True,
+        episode_seeds: Sequence[int] | None = None,
+        episode_id_offset: int | None = None,
+        env_name: str | None = None,
+    ) -> None:
         """Reset all per-env instrumentation state before a new rollout."""
         n_envs = getattr(self.env, 'num_envs', 1)
+        if env_name is not None:
+            self._env_name = str(env_name)
+        elif self._env_name is None:
+            self._env_name = _infer_env_name(self.env)
+
+        id_offset = (
+            int(episode_id_offset)
+            if episode_id_offset is not None
+            else self._default_episode_id_offset
+        )
+
+        if episode_seeds is not None:
+            seeds_arr = np.asarray(episode_seeds, dtype=np.int64)
+        elif self._default_episode_seeds is not None:
+            seeds_arr = np.asarray(self._default_episode_seeds, dtype=np.int64)
+        elif hasattr(self.env, 'seeds') and len(self.env.seeds) == n_envs:
+            seeds_arr = np.asarray(self.env.seeds, dtype=np.int64).copy()
+        else:
+            seeds_arr = np.full(n_envs, -1, dtype=np.int64)
+
+        if len(seeds_arr) != n_envs:
+            raise ValueError(
+                f'Expected {n_envs} episode_seeds, got {len(seeds_arr)}'
+            )
+
         self._next_init = None
         if self._action_buffer is not None:
             for buf in self._action_buffer:
@@ -273,8 +426,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self.pred_passes_cum = np.zeros(n_envs, dtype=np.int64)
 
         self._env_step_idx = np.zeros(n_envs, dtype=np.int64)
-        self._episode_idx = np.arange(n_envs, dtype=np.int64)
-        self._next_episode_id = n_envs
+        self._episode_idx = id_offset + np.arange(n_envs, dtype=np.int64)
+        self._episode_seeds = seeds_arr
+        self._next_episode_id = id_offset + n_envs
         self._z_history = [
             deque(maxlen=self.adapter.history_size) for _ in range(n_envs)
         ]
@@ -300,6 +454,12 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._env_step_idx[env_idx] = 0
         self._episode_idx[env_idx] = self._next_episode_id
         self._next_episode_id += 1
+        if (
+            self._episode_seeds is not None
+            and hasattr(self.env, 'seeds')
+            and len(self.env.seeds) > env_idx
+        ):
+            self._episode_seeds[env_idx] = int(self.env.seeds[env_idx])
         self._z_history[env_idx].clear()
         self._act_block_history[env_idx].clear()
         self._pending_block_actions[env_idx].clear()
@@ -502,13 +662,21 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 self.steps_since_replan[env_i] += 1
 
         # 4. Pop actions and append telemetry records for active envs.
+        env_name_val = str(self._env_name or 'unknown')
         for env_i in active_indices:
             act_t = self._action_buffer[env_i].popleft()
             action[env_i] = act_t
             self._pending_block_actions[env_i].append(act_t.detach().cpu())
 
+            seed_val = (
+                int(self._episode_seeds[env_i])
+                if self._episode_seeds is not None
+                else -1
+            )
             self._records.append(
                 {
+                    'env_name': env_name_val,
+                    'seed': seed_val,
                     'env_idx': int(env_i),
                     'episode_idx': int(self._episode_idx[env_i]),
                     'step_idx': int(self._env_step_idx[env_i]),

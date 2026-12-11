@@ -5,7 +5,6 @@ envs:
 seed: 42
 num_envs: 4
 dtype: float16
-eval_goal_mode: online_rollout
 replan_mode: fixed_k
 output_dir: outputs/phase1_repro
 
