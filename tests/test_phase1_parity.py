@@ -726,3 +726,83 @@ def test_no_phase2_to_6_scaffolding() -> None:
                 if forbidden.search(line):
                     hits.append(f"{file_path.relative_to(REPO_ROOT)}:{lineno}: {line.strip()}")
     assert not hits, "Found premature Phase 2-6 scaffolding:\n" + "\n".join(hits)
+
+
+def test_mplbackend_module_sanitized(tmp_path: Path) -> None:
+    """Simulate Kaggle Papermill MPLBACKEND=module://... and verify Agg sanitization."""
+    bad_env = dict(os.environ)
+    bad_env["MPLBACKEND"] = "module://matplotlib_inline.backend_inline"
+
+    # 1. Direct run_phase1_repro.py CLI must sanitize MPLBACKEND before importing matplotlib/swm
+    proc_runner = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "run_phase1_repro.py"), "--help"],
+        cwd=str(REPO_ROOT),
+        env=bad_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Phase 1" in proc_runner.stdout
+
+    # 2. Import run_phase1_repro + matplotlib in a subprocess with bad MPLBACKEND
+    proc_import = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, scripts.run_phase1_repro, matplotlib; "
+            "assert os.environ.get('MPLBACKEND') == 'Agg'; "
+            "assert matplotlib.get_backend().lower() == 'agg'",
+        ],
+        cwd=str(REPO_ROOT),
+        env=bad_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert proc_import.returncode == 0
+
+    # 3. launch_dual_t4.py must sanitize MPLBACKEND in spawned shard worker env
+    worker_script = tmp_path / "check_mpl_worker.py"
+    worker_script.write_text(
+        "import argparse, os, matplotlib\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--seeds')\n"
+        "p.add_argument('--output-dir')\n"
+        "p.add_argument('--device')\n"
+        "p.add_argument('--config', default=None)\n"
+        "p.parse_known_args()\n"
+        "assert os.environ.get('MPLBACKEND') == 'Agg', os.environ.get('MPLBACKEND')\n"
+        "assert matplotlib.get_backend().lower() == 'agg'\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "launch_dual_t4.py"),
+            "--script",
+            str(worker_script),
+            "--gpus",
+            "0",
+            "--seeds",
+            "0",
+            "--output-dir",
+            str(tmp_path / "mpl_out"),
+        ],
+        cwd=str(REPO_ROOT),
+        env=bad_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    # 4. Notebook cells explicitly export MPLBACKEND=Agg
+    nb = json.loads(
+        (REPO_ROOT / "notebooks" / "kaggle_phase1_repro.ipynb").read_text(
+            encoding="utf-8"
+        )
+    )
+    cells_by_id = {c.get("id"): "".join(c.get("source", [])) for c in nb["cells"]}
+    assert 'os.environ["MPLBACKEND"] = "Agg"' in cells_by_id["p1-env-setup"]
+    for cid in ("p1-verify-ckpts", "p1-swm-fovs", "p1-run-dual-t4", "p1-inspect-outputs"):
+        assert '"MPLBACKEND": "Agg"' in cells_by_id[cid], f"Missing Agg in {cid}"
+
