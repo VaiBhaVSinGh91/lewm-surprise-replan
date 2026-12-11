@@ -1,0 +1,31 @@
+experiment: phase1_repro
+envs:
+  - pusht
+  - reacher
+seed: 42
+num_envs: 4
+dtype: float16
+eval_goal_mode: online_rollout
+replan_mode: fixed_k
+output_dir: outputs/phase1_repro
+
+plan_config:
+  horizon: 5
+  receding_horizon: 5
+  history_len: 1
+  action_block: 5
+  warm_start: true
+
+solver:
+  batch_size: 1
+  num_samples: 300
+  var_scale: 1.0
+  n_steps: 30
+  topk: 30
+
+eval:
+  num_eval: 50
+  goal_offset_steps: 25
+  eval_budget: 50
+  max_episode_steps: 100
+  img_size: 224

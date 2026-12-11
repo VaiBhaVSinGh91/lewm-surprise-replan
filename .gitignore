@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+outputs/
+*.ckpt
+*.pt
+*.parquet
+*.h5
+*.lance/
+.cache/
+.DS_Store
