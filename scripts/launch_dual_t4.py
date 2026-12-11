@@ -95,6 +95,38 @@ def _stream_pipe(pipe, prefix: str, log_lines: list[str]) -> None:
         pipe.close()
 
 
+def _rewrite_extra_args_for_shard(
+    extra_args: list[str], shard_idx: int, num_shards: int, script: str
+) -> list[str]:
+    """Run full diagnostic suite on shard 0 only; restrict shards >= 1 to baseline."""
+    if num_shards <= 1 or shard_idx == 0:
+        return list(extra_args)
+
+    rewritten: list[str] = []
+    saw_suite = False
+    i = 0
+    while i < len(extra_args):
+        arg = extra_args[i]
+        if arg == "--suite" and i + 1 < len(extra_args):
+            saw_suite = True
+            val = extra_args[i + 1]
+            rewritten.extend(["--suite", "baseline" if "all" in val or "," in val or val != "baseline" else val])
+            i += 2
+            continue
+        if arg.startswith("--suite="):
+            saw_suite = True
+            val = arg.split("=", 1)[1]
+            rewritten.append("--suite=baseline" if val != "baseline" else arg)
+            i += 1
+            continue
+        rewritten.append(arg)
+        i += 1
+
+    if not saw_suite and Path(script).name == "run_phase1_repro.py":
+        rewritten.extend(["--suite", "baseline"])
+    return rewritten
+
+
 def build_shard_specs(
     *,
     gpus: list[str],
@@ -121,6 +153,9 @@ def build_shard_specs(
             for cfg_idx, cfg_path in enumerate(cfg_list):
                 sub_idx = f"{shard_idx}_{cfg_idx}" if len(cfg_list) > 1 else f"{shard_idx}"
                 shard_dir = output_dir / "shards" / f"gpu_{gpu_id}_shard_{sub_idx}"
+                shard_extra = _rewrite_extra_args_for_shard(
+                    extra_args, shard_idx, len(gpus), script
+                )
                 cmd = [
                     python_exe,
                     script,
@@ -132,7 +167,7 @@ def build_shard_specs(
                     str(shard_dir),
                     "--device",
                     "cuda",
-                    *extra_args,
+                    *shard_extra,
                 ]
                 shards.append(
                     {
@@ -150,6 +185,9 @@ def build_shard_specs(
     seed_chunks = chunk_items(seeds, len(gpus))
     for shard_idx, (gpu_id, seed_chunk) in enumerate(zip(gpus, seed_chunks)):
         shard_dir = output_dir / "shards" / f"gpu_{gpu_id}_shard_{shard_idx}"
+        shard_extra = _rewrite_extra_args_for_shard(
+            extra_args, shard_idx, len(gpus), script
+        )
         cmd = [python_exe, script]
         if configs:
             cmd.extend(["--config", configs[0]])
@@ -161,7 +199,7 @@ def build_shard_specs(
                 str(shard_dir),
                 "--device",
                 "cuda",
-                *extra_args,
+                *shard_extra,
             ]
         )
         shards.append(
@@ -202,11 +240,105 @@ def merge_parquet_shards(shard_dirs: Iterable[Path], output_dir: Path) -> list[s
     return merged_paths
 
 
+def merge_phase1_summaries(shards: list[dict], output_dir: Path) -> dict | None:
+    """Pool ``phase1_summary.json`` across shards and write merged summary JSON."""
+    shard_summaries: list[tuple[dict, dict]] = []
+    for shard in shards:
+        sdir: Path = shard["shard_dir"]
+        sum_path = sdir / "phase1_summary.json"
+        if sum_path.exists():
+            shard_summaries.append((shard, json.loads(sum_path.read_text(encoding="utf-8"))))
+
+    if not shard_summaries:
+        return None
+
+    first = shard_summaries[0][1]
+    merged: dict = {
+        "config": first.get("config"),
+        "envs": first.get("envs", []),
+        "seeds": sorted({s for _, sm in shard_summaries for s in sm.get("seeds", [])}),
+        "dtype": first.get("dtype"),
+        "num_envs": first.get("num_envs"),
+        "num_shards": len(shard_summaries),
+    }
+
+    # Pool baseline metrics per env across all shards
+    baseline_envs: dict[str, list[dict]] = {}
+    for _, sm in shard_summaries:
+        for env_key, env_sum in sm.get("baseline", {}).items():
+            baseline_envs.setdefault(env_key, []).append(env_sum)
+
+    if baseline_envs:
+        merged["baseline"] = {}
+        for env_key, parts in baseline_envs.items():
+            all_seeds: list[int] = []
+            all_succ: list[bool] = []
+            total_eps = 0
+            weighted_cem = 0.0
+            weighted_pred = 0.0
+            weighted_ms = 0.0
+            total_records = 0
+            max_wall = 0.0
+            sum_wall = 0.0
+            max_vram = 0.0
+            for p in parts:
+                n_ep = int(p.get("num_episodes", 0))
+                total_eps += n_ep
+                all_seeds.extend(p.get("seeds", []))
+                all_succ.extend(bool(x) for x in p.get("episode_successes", []))
+                weighted_cem += n_ep * float(p.get("mean_cem_calls_per_ep", 0.0))
+                weighted_pred += n_ep * float(p.get("mean_pred_passes_per_ep", 0.0))
+                weighted_ms += n_ep * float(p.get("mean_cem_solve_ms", 0.0))
+                total_records += int(p.get("num_step_records", 0))
+                w = float(p.get("wall_time_s", 0.0))
+                max_wall = max(max_wall, w)
+                sum_wall += w
+                max_vram = max(max_vram, float(p.get("peak_vram_mb", 0.0)))
+
+            p0 = parts[0]
+            merged["baseline"][env_key] = {
+                "env_name": p0.get("env_name"),
+                "dtype": p0.get("dtype"),
+                "num_episodes": total_eps,
+                "seeds": all_seeds,
+                "horizon": p0.get("horizon"),
+                "receding_horizon": p0.get("receding_horizon"),
+                "action_block": p0.get("action_block"),
+                "success_rate_pct": (
+                    float(sum(all_succ) / len(all_succ) * 100.0) if all_succ else 0.0
+                ),
+                "episode_successes": all_succ,
+                "mean_cem_calls_per_ep": weighted_cem / max(total_eps, 1),
+                "mean_pred_passes_per_ep": weighted_pred / max(total_eps, 1),
+                "mean_cem_solve_ms": weighted_ms / max(total_eps, 1),
+                "wall_time_s": max_wall,
+                "sum_shard_wall_time_s": sum_wall,
+                "eps_per_min": float(total_eps / max(max_wall / 60.0, 1e-9)),
+                "peak_vram_mb": max_vram,
+                "num_step_records": total_records,
+            }
+
+    for diag_key in ("fp16_parity", "batchnorm", "voe", "horizon8"):
+        for _, sm in shard_summaries:
+            if diag_key in sm:
+                merged[diag_key] = sm[diag_key]
+                break
+
+    merged["shard_summaries"] = {
+        shard["shard_id"]: sm for shard, sm in shard_summaries
+    }
+    out_sum = output_dir / "phase1_summary.json"
+    out_sum.parent.mkdir(parents=True, exist_ok=True)
+    out_sum.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    return merged
+
+
 def preserve_run_meta(
     shards: list[dict],
     output_dir: Path,
     merged_parquets: list[str],
     extra_args: list[str],
+    merged_summary: dict | None = None,
 ) -> Path:
     """Preserve per-shard run_meta.json files and write aggregated output run_meta.json."""
     shard_metas: list[dict] = []
@@ -235,26 +367,39 @@ def preserve_run_meta(
             base_meta = dict(item["meta"])
             break
 
+    total_steps_logged = sum(
+        int(item["meta"].get("num_steps_logged", 0))
+        for item in shard_metas
+        if isinstance(item["meta"], dict)
+    )
+    all_seeds = sorted({seed for s in shards for seed in s["seeds"]})
+
     aggregated = {
         **base_meta,
         "launcher": "scripts/launch_dual_t4.py",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "gpus": [s["gpu_id"] for s in shards],
         "num_shards": len(shards),
-        "all_seeds": sorted({seed for s in shards for seed in s["seeds"]}),
+        "seeds": all_seeds,
+        "all_seeds": all_seeds,
+        "num_steps_logged": total_steps_logged or base_meta.get("num_steps_logged", 0),
         "extra_args": extra_args,
         "merged_parquet_files": merged_parquets,
         "shards": shard_metas,
     }
+    if merged_summary is not None:
+        aggregated["summary"] = merged_summary
+        aggregated["merged_summary_path"] = str(output_dir / "phase1_summary.json")
+
     out_meta_path = output_dir / "run_meta.json"
     out_meta_path.parent.mkdir(parents=True, exist_ok=True)
     out_meta_path.write_text(json.dumps(aggregated, indent=2), encoding="utf-8")
 
-    # Preserve non-parquet summary JSONs if single-shard or copy shard_0 meta fallback
+    # Preserve any other non-parquet JSONs if single-shard
     if len(shards) == 1:
         single_dir = shards[0]["shard_dir"]
         for json_file in single_dir.glob("*.json"):
-            if json_file.name == "run_meta.json":
+            if json_file.name in ("run_meta.json", "phase1_summary.json"):
                 continue
             shutil.copy2(json_file, output_dir / json_file.name)
 
@@ -361,8 +506,11 @@ def main(argv: list[str] | None = None) -> int:
         env = os.environ.copy()
         env["CUDA_VISIBLE_DEVICES"] = shard["gpu_id"]
         env.setdefault("PYTHONUNBUFFERED", "1")
-        if env.get("MPLBACKEND", "").startswith("module://"):
+        if env.get("MPLBACKEND", "").startswith("module://") or sys.platform != "win32":
             env["MPLBACKEND"] = "Agg"
+        if sys.platform != "win32":
+            env.setdefault("SDL_VIDEODRIVER", "dummy")
+            env.setdefault("SDL_AUDIODRIVER", "dummy")
 
         print(
             f"[launch_dual_t4] Starting {shard['shard_id']} "
@@ -402,7 +550,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     merged_parquets = merge_parquet_shards([s["shard_dir"] for s in shards], output_dir)
-    out_meta = preserve_run_meta(shards, output_dir, merged_parquets, extra_args)
+    merged_summary = merge_phase1_summaries(shards, output_dir)
+    out_meta = preserve_run_meta(
+        shards, output_dir, merged_parquets, extra_args, merged_summary=merged_summary
+    )
     print(
         f"[launch_dual_t4] Completed {len(shards)} shard(s). "
         f"Merged parquets={merged_parquets}, run_meta={out_meta}",

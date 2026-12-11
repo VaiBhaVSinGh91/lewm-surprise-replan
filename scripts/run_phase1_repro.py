@@ -37,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
 from src.adapters import LeWMAdapter
 from src.instrumentation import (
     InstrumentedWorldModelPolicy,
+    build_action_scaler,
     build_imagenet_transform,
     generate_online_goals,
     write_run_meta,
@@ -176,12 +177,17 @@ def build_world_and_policy(
     )
 
     img_tf = build_imagenet_transform(int(eval_cfg.get("img_size", 224)))
+    process: dict[str, Any] = {}
+    if "action_mean" in cfg and "action_std" in cfg:
+        process["action"] = build_action_scaler(cfg["action_mean"], cfg["action_std"])
     plan_cfg = PlanConfig(**plan_dict)
     policy = InstrumentedWorldModelPolicy(
         adapter=adapter,
         solver=solver,
         config=plan_cfg,
+        process=process,
         transform={"pixels": img_tf, "goal": img_tf},
+        env_name=cfg["env_name"],
     )
     world.set_policy(policy)
     return world, adapter, policy, eval_budget
@@ -238,7 +244,12 @@ def run_eval_episodes(
                 seed=batch_seeds[0] + 1000,
                 mode=goal_mode,
             )
-            policy.reset_tracking(clear_records=True)
+            policy.reset_tracking(
+                clear_records=True,
+                episode_seeds=batch_seeds,
+                episode_id_offset=batch_seeds[0],
+                env_name=cfg["env_name"],
+            )
 
             alive = np.ones(bs, dtype=bool)
             ep_succ = np.zeros(bs, dtype=bool)
@@ -258,9 +269,7 @@ def run_eval_episodes(
                     break
 
             for rec in policy.records:
-                rec_copy = dict(rec)
-                rec_copy["episode_idx"] = offset + int(rec_copy["env_idx"])
-                all_records.append(rec_copy)
+                all_records.append(dict(rec))
 
             episode_successes.extend(bool(x) for x in ep_succ)
             cem_calls_per_ep.extend(int(x) for x in policy.cem_calls_cum)
@@ -503,11 +512,19 @@ def run_voe_teleport_check(
                 seed=batch_seeds[0] + 2000,
                 mode=str(cfg.get("eval_goal_mode", "online_rollout")),
             )
-            policy.reset_tracking(clear_records=True)
+            policy.reset_tracking(
+                clear_records=True,
+                episode_seeds=batch_seeds,
+                episode_id_offset=batch_seeds[0],
+                env_name=cfg["env_name"],
+            )
 
+            alive = np.ones(bs, dtype=bool)
             for step in range(eval_budget):
                 if do_teleport and step == teleport_before_step:
                     for i in range(bs):
+                        if not alive[i]:
+                            continue
                         raw = world.envs.envs[i].unwrapped
                         st = raw._get_obs().copy()
                         # Teleport block >= 140px away inside workspace [120, 390]
@@ -518,9 +535,15 @@ def run_voe_teleport_check(
                         world.infos["pixels"][i, 0] = raw.render()
 
                 actions = policy.get_action(world.infos)
-                _, _, _, _, world.infos = world.envs.step(actions)
+                mask = alive if not alive.all() else None
+                _, _, terminateds, truncateds, world.infos = world.envs.step(
+                    actions, mask=mask
+                )
                 for gk, gv in goal_snapshot.items():
                     world.infos[gk] = gv.copy()
+                alive &= ~(terminateds | truncateds)
+                if not alive.any():
+                    break
 
             by_env: dict[int, dict[int, dict[str, Any]]] = defaultdict(dict)
             for rec in policy.records:
