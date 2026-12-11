@@ -19,6 +19,9 @@ import sys
 import threading
 from typing import Iterable
 
+if os.environ.get("MPLBACKEND", "").startswith("module://"):
+    os.environ["MPLBACKEND"] = "Agg"
+
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -358,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
         env = os.environ.copy()
         env["CUDA_VISIBLE_DEVICES"] = shard["gpu_id"]
         env.setdefault("PYTHONUNBUFFERED", "1")
+        if env.get("MPLBACKEND", "").startswith("module://"):
+            env["MPLBACKEND"] = "Agg"
 
         print(
             f"[launch_dual_t4] Starting {shard['shard_id']} "

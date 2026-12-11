@@ -19,6 +19,10 @@ import sys
 import time
 from typing import Any
 
+# Sanitize Jupyter/Papermill inline matplotlib backend when running in an isolated venv.
+if os.environ.get("MPLBACKEND", "").startswith("module://"):
+    os.environ["MPLBACKEND"] = "Agg"
+
 import numpy as np
 import torch
 import yaml
