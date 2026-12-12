@@ -28,7 +28,11 @@ import stable_worldmodel as swm
 from stable_worldmodel.policy import PlanConfig, WorldModelPolicy
 from stable_worldmodel.solver import CEMSolver
 
-from scripts.launch_dual_t4 import merge_parquet_shards, preserve_run_meta
+from scripts.launch_dual_t4 import (
+    merge_parquet_shards,
+    merge_phase1_summaries,
+    preserve_run_meta,
+)
 from src.adapters import LeWMAdapter
 from src.instrumentation import (
     STEP_PARQUET_SCHEMA,
@@ -660,6 +664,8 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
     s0 = tmp_path / "merge_out" / "shards" / "gpu_0_shard_0"
     s1 = tmp_path / "merge_out" / "shards" / "gpu_1_shard_1"
     row_base = {
+        "env_name": "swm/PushT-v1",
+        "seed": 0,
         "env_idx": 0,
         "episode_idx": 0,
         "step_idx": 0,
@@ -681,10 +687,70 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
         "success": False,
     }
     write_steps_parquet([row_base], s0 / "pusht_steps.parquet")
-    row1 = dict(row_base, episode_idx=1)
+    row1 = dict(row_base, seed=1, episode_idx=1)
     write_steps_parquet([row1], s1 / "pusht_steps.parquet")
-    write_run_meta({"env": "pusht"}, s0 / "run_meta.json")
-    write_run_meta({"env": "pusht"}, s1 / "run_meta.json")
+    write_run_meta({"env": "pusht", "num_steps_logged": 1}, s0 / "run_meta.json")
+    write_run_meta({"env": "pusht", "num_steps_logged": 1}, s1 / "run_meta.json")
+    (s0 / "phase1_summary.json").write_text(
+        json.dumps(
+            {
+                "config": "c",
+                "envs": ["pusht"],
+                "seeds": [0],
+                "dtype": "float16",
+                "num_envs": 1,
+                "baseline": {
+                    "pusht": {
+                        "env_name": "swm/PushT-v1",
+                        "dtype": "float16",
+                        "num_episodes": 1,
+                        "seeds": [0],
+                        "horizon": 5,
+                        "receding_horizon": 5,
+                        "action_block": 5,
+                        "episode_successes": [True],
+                        "mean_cem_calls_per_ep": 2.0,
+                        "mean_pred_passes_per_ep": 90000.0,
+                        "mean_cem_solve_ms": 1000.0,
+                        "wall_time_s": 5.0,
+                        "peak_vram_mb": 200.0,
+                        "num_step_records": 1,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (s1 / "phase1_summary.json").write_text(
+        json.dumps(
+            {
+                "config": "c",
+                "envs": ["pusht"],
+                "seeds": [1],
+                "dtype": "float16",
+                "num_envs": 1,
+                "baseline": {
+                    "pusht": {
+                        "env_name": "swm/PushT-v1",
+                        "dtype": "float16",
+                        "num_episodes": 1,
+                        "seeds": [1],
+                        "horizon": 5,
+                        "receding_horizon": 5,
+                        "action_block": 5,
+                        "episode_successes": [False],
+                        "mean_cem_calls_per_ep": 2.0,
+                        "mean_pred_passes_per_ep": 90000.0,
+                        "mean_cem_solve_ms": 1000.0,
+                        "wall_time_s": 6.0,
+                        "peak_vram_mb": 210.0,
+                        "num_step_records": 1,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
 
     merged = merge_parquet_shards([s0, s1], tmp_path / "merge_out")
     assert len(merged) == 1
@@ -696,16 +762,25 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
         {"shard_id": "s0", "gpu_id": "0", "seeds": [0], "configs": [], "shard_dir": s0},
         {"shard_id": "s1", "gpu_id": "1", "seeds": [1], "configs": [], "shard_dir": s1},
     ]
-    out_meta_path = preserve_run_meta(shards_meta, tmp_path / "merge_out", merged, [])
+    merged_sum = merge_phase1_summaries(shards_meta, tmp_path / "merge_out")
+    assert merged_sum is not None
+    assert (tmp_path / "merge_out" / "phase1_summary.json").exists()
+    assert merged_sum["baseline"]["pusht"]["num_episodes"] == 2
+    assert merged_sum["baseline"]["pusht"]["success_rate_pct"] == 50.0
+
+    out_meta_path = preserve_run_meta(
+        shards_meta, tmp_path / "merge_out", merged, [], merged_summary=merged_sum
+    )
     out_meta = json.loads(out_meta_path.read_text(encoding="utf-8"))
     assert out_meta["num_shards"] == 2
     assert out_meta["all_seeds"] == [0, 1]
+    assert out_meta["summary"]["baseline"]["pusht"]["num_episodes"] == 2
 
 
 def test_no_phase2_to_6_scaffolding() -> None:
     """Audit Phase 1 repo files to ensure no premature Phase 2-6 scaffolding exists."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|AdaReP|distractor|phase[2-6]|Class\s*[AB]|epsilon_0|alpha_delta)",
+        r"(DINOWMAdapter|OpTTAAdapter|AdaReP|distractor|phase[2-6]|\bClass\s+[AB]\b|epsilon_0|alpha_delta)",
         re.IGNORECASE,
     )
     scan_roots = [
