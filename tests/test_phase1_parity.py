@@ -669,8 +669,12 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
         "env_idx": 0,
         "episode_idx": 0,
         "step_idx": 0,
+        "macro_step": 0,
+        "plan_age": 0,
         "active": True,
         "replanned": True,
+        "done": False,
+        "episode_success": False,
         "steps_since_replan": 0,
         "cem_calls_cum": 1,
         "pred_passes_cum": 100,
@@ -681,6 +685,13 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
         "z_norm": 13.8,
         "elite_std": 0.4,
         "cem_solve_ms": 10.0,
+        "goal_cost": 1.2,
+        "delta_goal_cost": float("nan"),
+        "z_to_goal_dist": 2.5,
+        "z_step_delta": float("nan"),
+        "action_norm": 0.35,
+        "env_dist_to_goal": 100.0,
+        "perturbation_active": False,
         "reward": 0.0,
         "terminated": False,
         "truncated": False,
@@ -778,9 +789,9 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
 
 
 def test_no_phase2_to_6_scaffolding() -> None:
-    """Audit Phase 1 repo files to ensure no premature Phase 2-6 scaffolding exists."""
+    """Audit Phase 1/2 repo files to ensure no premature Phase 3-6 scaffolding exists."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|AdaReP|distractor|phase[2-6]|\bClass\s+[AB]\b|epsilon_0|alpha_delta)",
+        r"(DINOWMAdapter|OpTTAAdapter|AdaReP|distractor|phase[3-6]|\bClass\s+[AB]\b|epsilon_0|alpha_delta)",
         re.IGNORECASE,
     )
     scan_roots = [
