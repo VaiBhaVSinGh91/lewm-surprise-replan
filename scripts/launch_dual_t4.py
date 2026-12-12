@@ -240,6 +240,61 @@ def merge_parquet_shards(shard_dirs: Iterable[Path], output_dir: Path) -> list[s
     return merged_paths
 
 
+def _pool_eval_summary_parts(parts: list[dict]) -> dict:
+    """Pool per-shard evaluation summary dicts into a single summary dict."""
+    all_seeds: list[int] = []
+    all_succ: list[bool] = []
+    total_eps = 0
+    weighted_cem = 0.0
+    weighted_pred = 0.0
+    weighted_ms = 0.0
+    total_records = 0
+    max_wall = 0.0
+    sum_wall = 0.0
+    max_vram = 0.0
+
+    for p in parts:
+        n_ep = int(p.get("num_episodes", 0))
+        total_eps += n_ep
+        all_seeds.extend(p.get("seeds", []))
+        all_succ.extend(bool(x) for x in p.get("episode_successes", []))
+        weighted_cem += n_ep * float(p.get("mean_cem_calls_per_ep", 0.0))
+        weighted_pred += n_ep * float(p.get("mean_pred_passes_per_ep", 0.0))
+        weighted_ms += n_ep * float(p.get("mean_cem_solve_ms", 0.0))
+        total_records += int(p.get("num_step_records", 0))
+        w = float(p.get("wall_time_s", 0.0))
+        max_wall = max(max_wall, w)
+        sum_wall += w
+        max_vram = max(max_vram, float(p.get("peak_vram_mb", 0.0)))
+
+    p0 = parts[0]
+    pooled = dict(p0)
+    pooled.update(
+        {
+            "env_name": p0.get("env_name"),
+            "dtype": p0.get("dtype"),
+            "num_episodes": total_eps,
+            "seeds": all_seeds,
+            "horizon": p0.get("horizon"),
+            "receding_horizon": p0.get("receding_horizon"),
+            "action_block": p0.get("action_block"),
+            "success_rate_pct": (
+                float(sum(all_succ) / len(all_succ) * 100.0) if all_succ else 0.0
+            ),
+            "episode_successes": all_succ,
+            "mean_cem_calls_per_ep": weighted_cem / max(total_eps, 1),
+            "mean_pred_passes_per_ep": weighted_pred / max(total_eps, 1),
+            "mean_cem_solve_ms": weighted_ms / max(total_eps, 1),
+            "wall_time_s": max_wall,
+            "sum_shard_wall_time_s": sum_wall,
+            "eps_per_min": float(total_eps / max(max_wall / 60.0, 1e-9)),
+            "peak_vram_mb": max_vram,
+            "num_step_records": total_records,
+        }
+    )
+    return pooled
+
+
 def merge_phase1_summaries(shards: list[dict], output_dir: Path) -> dict | None:
     """Pool ``phase1_summary.json`` across shards and write merged summary JSON."""
     shard_summaries: list[tuple[dict, dict]] = []
@@ -269,54 +324,10 @@ def merge_phase1_summaries(shards: list[dict], output_dir: Path) -> dict | None:
             baseline_envs.setdefault(env_key, []).append(env_sum)
 
     if baseline_envs:
-        merged["baseline"] = {}
-        for env_key, parts in baseline_envs.items():
-            all_seeds: list[int] = []
-            all_succ: list[bool] = []
-            total_eps = 0
-            weighted_cem = 0.0
-            weighted_pred = 0.0
-            weighted_ms = 0.0
-            total_records = 0
-            max_wall = 0.0
-            sum_wall = 0.0
-            max_vram = 0.0
-            for p in parts:
-                n_ep = int(p.get("num_episodes", 0))
-                total_eps += n_ep
-                all_seeds.extend(p.get("seeds", []))
-                all_succ.extend(bool(x) for x in p.get("episode_successes", []))
-                weighted_cem += n_ep * float(p.get("mean_cem_calls_per_ep", 0.0))
-                weighted_pred += n_ep * float(p.get("mean_pred_passes_per_ep", 0.0))
-                weighted_ms += n_ep * float(p.get("mean_cem_solve_ms", 0.0))
-                total_records += int(p.get("num_step_records", 0))
-                w = float(p.get("wall_time_s", 0.0))
-                max_wall = max(max_wall, w)
-                sum_wall += w
-                max_vram = max(max_vram, float(p.get("peak_vram_mb", 0.0)))
-
-            p0 = parts[0]
-            merged["baseline"][env_key] = {
-                "env_name": p0.get("env_name"),
-                "dtype": p0.get("dtype"),
-                "num_episodes": total_eps,
-                "seeds": all_seeds,
-                "horizon": p0.get("horizon"),
-                "receding_horizon": p0.get("receding_horizon"),
-                "action_block": p0.get("action_block"),
-                "success_rate_pct": (
-                    float(sum(all_succ) / len(all_succ) * 100.0) if all_succ else 0.0
-                ),
-                "episode_successes": all_succ,
-                "mean_cem_calls_per_ep": weighted_cem / max(total_eps, 1),
-                "mean_pred_passes_per_ep": weighted_pred / max(total_eps, 1),
-                "mean_cem_solve_ms": weighted_ms / max(total_eps, 1),
-                "wall_time_s": max_wall,
-                "sum_shard_wall_time_s": sum_wall,
-                "eps_per_min": float(total_eps / max(max_wall / 60.0, 1e-9)),
-                "peak_vram_mb": max_vram,
-                "num_step_records": total_records,
-            }
+        merged["baseline"] = {
+            env_key: _pool_eval_summary_parts(parts)
+            for env_key, parts in baseline_envs.items()
+        }
 
     for diag_key in ("fp16_parity", "batchnorm", "voe", "horizon8"):
         for _, sm in shard_summaries:
@@ -333,12 +344,63 @@ def merge_phase1_summaries(shards: list[dict], output_dir: Path) -> dict | None:
     return merged
 
 
+def merge_generic_summaries(
+    shards: list[dict], output_dir: Path
+) -> tuple[Path | None, dict | None]:
+    """Merge non-run_meta JSON summaries across shards (supports Phase 1 and Phase 2+)."""
+    p1 = merge_phase1_summaries(shards, output_dir)
+    if p1 is not None:
+        return output_dir / "phase1_summary.json", p1
+
+    # Discover common JSON filenames (e.g. eval_summary.json) across shards
+    grouped: dict[str, list[tuple[dict, dict]]] = {}
+    for shard in shards:
+        sdir: Path = shard["shard_dir"]
+        if not sdir.exists():
+            continue
+        for json_file in sorted(sdir.glob("*.json")):
+            if json_file.name == "run_meta.json":
+                continue
+            grouped.setdefault(json_file.name, []).append(
+                (shard, json.loads(json_file.read_text(encoding="utf-8")))
+            )
+
+    if not grouped:
+        return None, None
+
+    primary_path: Path | None = None
+    primary_summary: dict | None = None
+    for filename, items in sorted(grouped.items()):
+        parts = [sm for _, sm in items]
+        if all(isinstance(p, dict) and "num_episodes" in p for p in parts):
+            merged = _pool_eval_summary_parts(parts)
+            merged["num_shards"] = len(items)
+            merged["shard_summaries"] = {
+                shard["shard_id"]: sm for shard, sm in items
+            }
+        else:
+            merged = dict(parts[0]) if isinstance(parts[0], dict) else {"shards": parts}
+            merged["num_shards"] = len(items)
+            merged["shard_summaries"] = {
+                shard["shard_id"]: sm for shard, sm in items
+            }
+        dest = output_dir / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        if primary_path is None or filename == "eval_summary.json":
+            primary_path = dest
+            primary_summary = merged
+
+    return primary_path, primary_summary
+
+
 def preserve_run_meta(
     shards: list[dict],
     output_dir: Path,
     merged_parquets: list[str],
     extra_args: list[str],
     merged_summary: dict | None = None,
+    merged_summary_path: Path | None = None,
 ) -> Path:
     """Preserve per-shard run_meta.json files and write aggregated output run_meta.json."""
     shard_metas: list[dict] = []
@@ -389,7 +451,9 @@ def preserve_run_meta(
     }
     if merged_summary is not None:
         aggregated["summary"] = merged_summary
-        aggregated["merged_summary_path"] = str(output_dir / "phase1_summary.json")
+        aggregated["merged_summary_path"] = str(
+            merged_summary_path or (output_dir / "phase1_summary.json")
+        )
 
     out_meta_path = output_dir / "run_meta.json"
     out_meta_path.parent.mkdir(parents=True, exist_ok=True)
@@ -411,7 +475,9 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
         description="Launch Phase 1 reproduction across 1 or 2 GPUs and merge shard Parquet outputs."
     )
     parser.add_argument(
+        "--worker-script",
         "--script",
+        dest="worker_script",
         default="scripts/run_phase1_repro.py",
         help="Worker Python script to run per shard (default: scripts/run_phase1_repro.py).",
     )
@@ -460,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     args, extra_args = parse_args(argv)
     gpus = parse_gpus(args.gpus)
     seeds = parse_seeds(args.seeds)
-    script_path = str(_resolve_repo_path(args.script))
+    script_path = str(_resolve_repo_path(args.worker_script))
     raw_out = Path(args.output_dir)
     output_dir = raw_out if raw_out.is_absolute() else (REPO_ROOT / raw_out)
 
@@ -550,9 +616,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     merged_parquets = merge_parquet_shards([s["shard_dir"] for s in shards], output_dir)
-    merged_summary = merge_phase1_summaries(shards, output_dir)
+    merged_summary_path, merged_summary = merge_generic_summaries(shards, output_dir)
     out_meta = preserve_run_meta(
-        shards, output_dir, merged_parquets, extra_args, merged_summary=merged_summary
+        shards,
+        output_dir,
+        merged_parquets,
+        extra_args,
+        merged_summary=merged_summary,
+        merged_summary_path=merged_summary_path,
     )
     print(
         f"[launch_dual_t4] Completed {len(shards)} shard(s). "
