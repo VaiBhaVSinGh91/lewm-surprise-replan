@@ -33,7 +33,9 @@ solver:
 
 eval:
   num_eval: 50
-  goal_offset_steps: 25
+  # Phase 1 diagnostic (#54): goal_offset_steps=25 yielded 4% SR (init_qerr=1.70 rad vs 0.05 rad threshold);
+  # goal_offset_steps=10 yields ~33% SR (init_qerr=0.45 rad), providing sufficient clean successes for D_cal^+.
+  goal_offset_steps: 10
   eval_budget: 50
   max_episode_steps: 100
   img_size: 224

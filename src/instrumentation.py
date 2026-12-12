@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import time
 from collections import deque
@@ -22,11 +23,14 @@ from stable_worldmodel.policy import PlanConfig, WorldModelPolicy
 
 from src.adapters import WorldModelAdapter
 from src.signals import (
+    compute_delta_goal_cost,
     compute_elite_std,
     compute_s_1step,
     compute_s_cos,
     compute_s_plan_raw,
     compute_sigreg_shell_drift,
+    compute_z_step_delta,
+    compute_z_to_goal_dist,
 )
 
 
@@ -37,8 +41,12 @@ STEP_PARQUET_SCHEMA = pa.schema(
         ('env_idx', pa.int64()),
         ('episode_idx', pa.int64()),
         ('step_idx', pa.int64()),
+        ('macro_step', pa.int64()),
+        ('plan_age', pa.int64()),
         ('active', pa.bool_()),
         ('replanned', pa.bool_()),
+        ('done', pa.bool_()),
+        ('episode_success', pa.bool_()),
         ('steps_since_replan', pa.int64()),
         ('cem_calls_cum', pa.int64()),
         ('pred_passes_cum', pa.int64()),
@@ -49,6 +57,13 @@ STEP_PARQUET_SCHEMA = pa.schema(
         ('z_norm', pa.float64()),
         ('elite_std', pa.float64()),
         ('cem_solve_ms', pa.float64()),
+        ('goal_cost', pa.float32()),
+        ('delta_goal_cost', pa.float32()),
+        ('z_to_goal_dist', pa.float32()),
+        ('z_step_delta', pa.float32()),
+        ('action_norm', pa.float32()),
+        ('env_dist_to_goal', pa.float32()),
+        ('perturbation_active', pa.bool_()),
         ('reward', pa.float64()),
         ('terminated', pa.bool_()),
         ('truncated', pa.bool_()),
@@ -368,6 +383,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._pending_block_actions: list[list[torch.Tensor]] = []
         self._plan_block_offset: np.ndarray | None = None
         self._last_elite_std: np.ndarray | None = None
+        self._prev_z: list[torch.Tensor | None] = []
+        self._cached_goal_emb: list[torch.Tensor | None] = []
+        self._prev_goal_cost: np.ndarray | None = None
         self._records: list[dict[str, Any]] = []
 
     def set_env(self, env: Any) -> None:
@@ -438,6 +456,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._pending_block_actions = [[] for _ in range(n_envs)]
         self._plan_block_offset = np.zeros(n_envs, dtype=np.int64)
         self._last_elite_std = np.full(n_envs, float('nan'), dtype=np.float64)
+        self._prev_z = [None for _ in range(n_envs)]
+        self._cached_goal_emb = [None for _ in range(n_envs)]
+        self._prev_goal_cost = np.full(n_envs, float('nan'), dtype=np.float64)
         if clear_records:
             self._records = []
 
@@ -465,6 +486,110 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._pending_block_actions[env_idx].clear()
         self._plan_block_offset[env_idx] = 0
         self._last_elite_std[env_idx] = float('nan')
+        self._prev_z[env_idx] = None
+        self._cached_goal_emb[env_idx] = None
+        self._prev_goal_cost[env_idx] = float('nan')
+
+    def _compute_env_dist_to_goal(
+        self, env_idx: int, info_dict: dict[str, Any]
+    ) -> float:
+        """Compute ground-truth physical goal distance for PushT or Reacher."""
+        envs = getattr(self.env, 'envs', None)
+        if envs and len(envs) > env_idx:
+            raw = getattr(envs[env_idx], 'unwrapped', None)
+            if (
+                raw is not None
+                and hasattr(raw, '_get_obs')
+                and getattr(raw, 'goal_state', None) is not None
+            ):
+                cur_state = np.asarray(raw._get_obs(), dtype=np.float64)
+                goal_state = np.asarray(raw.goal_state, dtype=np.float64)
+                return float(np.linalg.norm(goal_state - cur_state))
+            if raw is not None and hasattr(raw, 'env'):
+                task = getattr(raw.env, 'task', None)
+                target_qpos = (
+                    getattr(task, 'target_qpos', None)
+                    if task is not None
+                    else None
+                )
+                if target_qpos is not None:
+                    qpos = np.asarray(
+                        raw.env.physics.data.qpos, dtype=np.float64
+                    )
+                    return float(
+                        np.linalg.norm(
+                            qpos - np.asarray(target_qpos, dtype=np.float64)
+                        )
+                    )
+
+        if 'state' in info_dict and 'goal_state' in info_dict:
+            cur_s = np.asarray(info_dict['state'][env_idx], dtype=np.float64)
+            goal_s = np.asarray(
+                info_dict['goal_state'][env_idx], dtype=np.float64
+            )
+            return float(np.linalg.norm(goal_s - cur_s))
+
+        return float('nan')
+
+    def finalize_episodes(
+        self,
+        episode_successes: Sequence[bool] | dict[int, bool],
+        final_dones: Sequence[bool] | dict[int, bool] | None = None,
+        episode_ids: Sequence[int] | None = None,
+    ) -> None:
+        """Backfill episode-level ``episode_success`` and terminal ``done`` onto logged rows.
+
+        Because ``get_action()`` logs before ``envs.step()`` returns final
+        termination flags, callers invoke ``finalize_episodes()`` after each
+        batch rollout so every row carries the exact ``episode_success`` label.
+        """
+        if isinstance(episode_successes, dict):
+            succ_map = {int(k): bool(v) for k, v in episode_successes.items()}
+        else:
+            ids = (
+                [int(x) for x in episode_ids]
+                if episode_ids is not None
+                else [int(x) for x in self._episode_idx]
+            )
+            if len(ids) != len(episode_successes):
+                raise ValueError(
+                    f'episode_ids len ({len(ids)}) != episode_successes len '
+                    f'({len(episode_successes)})'
+                )
+            succ_map = {
+                ep_id: bool(val) for ep_id, val in zip(ids, episode_successes)
+            }
+
+        done_map: dict[int, bool] = {}
+        if final_dones is not None:
+            if isinstance(final_dones, dict):
+                done_map = {int(k): bool(v) for k, v in final_dones.items()}
+            else:
+                ids = (
+                    [int(x) for x in episode_ids]
+                    if episode_ids is not None
+                    else [int(x) for x in self._episode_idx]
+                )
+                done_map = {
+                    ep_id: bool(val) for ep_id, val in zip(ids, final_dones)
+                }
+        else:
+            done_map = {ep_id: True for ep_id in succ_map}
+
+        last_row_by_ep: dict[int, dict[str, Any]] = {}
+        for row in self._records:
+            ep_id = int(row['episode_idx'])
+            if ep_id in succ_map:
+                row['episode_success'] = succ_map[ep_id]
+                prev = last_row_by_ep.get(ep_id)
+                if prev is None or row['step_idx'] >= prev['step_idx']:
+                    last_row_by_ep[ep_id] = row
+
+        for ep_id, last_row in last_row_by_ep.items():
+            if ep_id in done_map:
+                last_row['done'] = bool(done_map[ep_id])
+            if succ_map.get(ep_id, False):
+                last_row['success'] = True
 
     @property
     def records(self) -> list[dict[str, Any]]:
@@ -479,6 +604,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         raw_reward = info_dict.get('reward')
         raw_terminated = info_dict.get('terminated')
         raw_truncated = info_dict.get('truncated')
+        raw_perturb = info_dict.get('perturbation_active')
 
         prepared = self._prepare_info(info_dict)
         n_envs = self.env.num_envs
@@ -504,6 +630,11 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             if raw_reward is not None
             else np.full(n_envs, float('nan'), dtype=np.float64)
         )
+        perturb_arr = (
+            np.asarray(raw_perturb, dtype=bool).reshape(n_envs)
+            if raw_perturb is not None
+            else np.zeros(n_envs, dtype=bool)
+        )
 
         # Latch inactive status for terminated/truncated envs so zero CEM calls run.
         self.active_mask &= ~(term_arr | trunc_arr)
@@ -518,20 +649,53 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 action = self.process['action'].inverse_transform(action)
             return action
 
-        # 1. Encode active observations once and compute shell drift.
+        # 1. Encode active observations (and cache goal embeddings) once.
         act_tensor = torch.as_tensor(active_indices, dtype=torch.long)
         pixels_act = prepared['pixels'][act_tensor]  # (N_act, T, C, H, W)
         z_act = self.adapter.encode(pixels_act)[:, -1, :].cpu()  # (N_act, D)
         z_norms = torch.linalg.vector_norm(z_act, ord=2, dim=-1)
         r_t_vals = compute_sigreg_shell_drift(z_act)
 
+        if 'goal' in prepared:
+            need_goal_idx = [
+                env_i
+                for env_i in active_indices
+                if self._cached_goal_emb[env_i] is None
+            ]
+            if need_goal_idx:
+                g_tensor = torch.as_tensor(need_goal_idx, dtype=torch.long)
+                g_act = self.adapter.encode(prepared['goal'][g_tensor])[
+                    :, -1, :
+                ].cpu()
+                for row, env_i in enumerate(need_goal_idx):
+                    self._cached_goal_emb[env_i] = g_act[row]
+
         z_by_env: dict[int, torch.Tensor] = {}
         z_norm_by_env: dict[int, float] = {}
         r_t_by_env: dict[int, float] = {}
+        z_to_goal_by_env: dict[int, float] = {}
+        z_step_delta_by_env: dict[int, float] = {}
         for row, env_i in enumerate(active_indices):
-            z_by_env[env_i] = z_act[row]
+            z_now = z_act[row]
+            z_by_env[env_i] = z_now
             z_norm_by_env[env_i] = float(z_norms[row].item())
             r_t_by_env[env_i] = float(r_t_vals[row].item())
+
+            g_emb = self._cached_goal_emb[env_i]
+            z_to_goal_by_env[env_i] = (
+                float(compute_z_to_goal_dist(z_now, g_emb).item())
+                if g_emb is not None
+                else float('nan')
+            )
+
+            step_i = int(self._env_step_idx[env_i])
+            if step_i == 0 or self._prev_z[env_i] is None:
+                z_step_delta_by_env[env_i] = float('nan')
+            else:
+                z_step_delta_by_env[env_i] = float(
+                    compute_z_step_delta(z_now, self._prev_z[env_i]).item()
+                )
+            self._prev_z[env_i] = z_now
 
         # 2. Compute 1-step and plan surprise at t > 0 block boundaries (NaN at t=0).
         s_1step_by_env = {i: float('nan') for i in active_indices}
@@ -588,6 +752,8 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         ]
         replanned_set = set(replan_idx)
         cem_solve_ms_by_env = {i: float('nan') for i in active_indices}
+        goal_cost_by_env = {i: float('nan') for i in active_indices}
+        delta_goal_cost_by_env = {i: float('nan') for i in active_indices}
 
         if replan_idx:
             idx_tensor = torch.as_tensor(replan_idx, dtype=torch.long)
@@ -639,6 +805,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 if 'var' in outputs and outputs['var']
                 else None
             )
+            costs_list = outputs.get('costs')
             pred_passes_per_cem = int(
                 getattr(self.solver, 'num_samples', 0)
                 * getattr(self.solver, 'n_steps', 0)
@@ -657,31 +824,58 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 if elite_stds is not None:
                     self._last_elite_std[env_i] = float(elite_stds[row].item())
 
+                if costs_list is not None and row < len(costs_list):
+                    g_cost = float(costs_list[row])
+                    goal_cost_by_env[env_i] = g_cost
+                    if self.cem_calls_cum[env_i] > 1:
+                        delta_goal_cost_by_env[env_i] = compute_delta_goal_cost(
+                            g_cost, float(self._prev_goal_cost[env_i])
+                        )
+                    self._prev_goal_cost[env_i] = g_cost
+
         for env_i in active_indices:
             if env_i not in replanned_set:
                 self.steps_since_replan[env_i] += 1
 
-        # 4. Pop actions and append telemetry records for active envs.
-        env_name_val = str(self._env_name or 'unknown')
+        # 4. Pop actions, post-process, and log telemetry records for active envs.
         for env_i in active_indices:
             act_t = self._action_buffer[env_i].popleft()
             action[env_i] = act_t
             self._pending_block_actions[env_i].append(act_t.detach().cpu())
 
+        out_action = action.reshape(*self.env.action_space.shape).float().numpy()
+        if 'action' in self.process:
+            out_action = self.process['action'].inverse_transform(out_action)
+
+        env_name_val = str(self._env_name or 'unknown')
+        ab = max(1, int(self.cfg.action_block))
+        for env_i in active_indices:
+            step_i = int(self._env_step_idx[env_i])
             seed_val = (
                 int(self._episode_seeds[env_i])
                 if self._episode_seeds is not None
                 else -1
             )
+            exec_act_vec = np.asarray(out_action[env_i], dtype=np.float32)
+            act_norm_val = (
+                float(np.linalg.norm(exec_act_vec))
+                if not np.isnan(exec_act_vec).any()
+                else float('nan')
+            )
+            done_val = bool(term_arr[env_i] or trunc_arr[env_i])
             self._records.append(
                 {
                     'env_name': env_name_val,
                     'seed': seed_val,
                     'env_idx': int(env_i),
                     'episode_idx': int(self._episode_idx[env_i]),
-                    'step_idx': int(self._env_step_idx[env_i]),
+                    'step_idx': step_i,
+                    'macro_step': step_i // ab,
+                    'plan_age': int(self.steps_since_replan[env_i]) // ab,
                     'active': True,
                     'replanned': env_i in replanned_set,
+                    'done': done_val,
+                    'episode_success': bool(term_arr[env_i]),
                     'steps_since_replan': int(self.steps_since_replan[env_i]),
                     'cem_calls_cum': int(self.cem_calls_cum[env_i]),
                     'pred_passes_cum': int(self.pred_passes_cum[env_i]),
@@ -692,6 +886,15 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                     'z_norm': z_norm_by_env[env_i],
                     'elite_std': float(self._last_elite_std[env_i]),
                     'cem_solve_ms': cem_solve_ms_by_env[env_i],
+                    'goal_cost': goal_cost_by_env[env_i],
+                    'delta_goal_cost': delta_goal_cost_by_env[env_i],
+                    'z_to_goal_dist': z_to_goal_by_env[env_i],
+                    'z_step_delta': z_step_delta_by_env[env_i],
+                    'action_norm': act_norm_val,
+                    'env_dist_to_goal': self._compute_env_dist_to_goal(
+                        env_i, info_dict
+                    ),
+                    'perturbation_active': bool(perturb_arr[env_i]),
                     'reward': float(rew_arr[env_i]),
                     'terminated': bool(term_arr[env_i]),
                     'truncated': bool(trunc_arr[env_i]),
@@ -700,13 +903,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             )
             self._env_step_idx[env_i] += 1
 
-        action = action.reshape(*self.env.action_space.shape)
-        action = action.float().numpy()
-
-        if 'action' in self.process:
-            action = self.process['action'].inverse_transform(action)
-
-        return action
+        return out_action
 
     def save_artifacts(
         self,

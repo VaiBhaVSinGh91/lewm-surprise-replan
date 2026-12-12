@@ -1,4 +1,4 @@
-"""Surprise and latent-geometry signal computations for Phase 1 instrumentation."""
+"""Surprise and latent-geometry signal computations for Phase 1 & Phase 2."""
 
 from __future__ import annotations
 
@@ -57,3 +57,31 @@ def compute_elite_std(elite_tensor: torch.Tensor) -> torch.Tensor:
             f'Expected 3D std or 4D elite samples tensor, got shape {tuple(t.shape)}'
         )
     return t.mean(dim=(-2, -1))
+
+
+def compute_z_to_goal_dist(
+    z_t: torch.Tensor, z_goal: torch.Tensor
+) -> torch.Tensor:
+    """Euclidean latent distance to goal embedding ||z_t - z_goal||_2."""
+    return torch.linalg.vector_norm(z_t.float() - z_goal.float(), ord=2, dim=-1)
+
+
+def compute_z_step_delta(
+    z_t: torch.Tensor, z_prev: torch.Tensor
+) -> torch.Tensor:
+    """Step-to-step latent change ||z_t - z_{t-1}||_2."""
+    return torch.linalg.vector_norm(z_t.float() - z_prev.float(), ord=2, dim=-1)
+
+
+def compute_action_norm(action: torch.Tensor) -> torch.Tensor:
+    """Euclidean norm of executed action vector ||a_t||_2."""
+    return torch.linalg.vector_norm(action.float(), ord=2, dim=-1)
+
+
+def compute_delta_goal_cost(
+    goal_cost: float, prev_goal_cost: float
+) -> float:
+    """Change in CEM goal cost between consecutive replans."""
+    if math.isnan(prev_goal_cost) or math.isnan(goal_cost):
+        return float('nan')
+    return float(goal_cost - prev_goal_cost)

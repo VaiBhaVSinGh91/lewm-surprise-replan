@@ -1,0 +1,44 @@
+experiment: phase2_h1
+envs:
+  - pusht
+  - reacher
+seed: 42
+num_envs: 4
+dtype: float16
+replan_mode: fixed_k
+output_dir: outputs/phase2_h1
+
+plan_config:
+  horizon: 5
+  receding_horizon: 5
+  history_len: 1
+  action_block: 5
+  warm_start: true
+
+solver:
+  batch_size: 1
+  num_samples: 300
+  var_scale: 1.0
+  n_steps: 30
+  topk: 30
+
+eval:
+  eval_budget: 50
+  max_episode_steps: 100
+  img_size: 224
+
+tasks:
+  pusht:
+    seeds: "0-199"
+    cal_seeds: "0-99"
+    test_seeds: "100-199"
+    eval_budget: 50
+    goal_offset_steps: 25
+    eval_goal_mode: online_pusht_near_block
+  reacher:
+    seeds: "0-149"
+    cal_seeds: "0-74"
+    test_seeds: "75-149"
+    eval_budget: 50
+    goal_offset_steps: 10
+    eval_goal_mode: online_rollout
