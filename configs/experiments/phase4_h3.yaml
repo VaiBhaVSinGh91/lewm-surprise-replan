@@ -1,0 +1,107 @@
+experiment: phase4_h3
+dtype: float16
+num_envs: 4
+output_dir: outputs/phase4_h3
+
+plan_config:
+  horizon: 5
+  receding_horizon: 5
+  history_len: 1
+  action_block: 5
+  warm_start: true
+
+solver:
+  batch_size: 1
+  num_samples: 300
+  var_scale: 1.0
+  n_steps: 30
+  topk: 30
+
+eval:
+  eval_budget: 50
+  max_episode_steps: 100
+  img_size: 224
+
+validation_calibration:
+  env_name: swm/PushT-v1
+  val_seeds: "200-219"
+  clean_k5_sr: 0.30
+  clean_k5_cem_per_ep: 1.75
+  class_c_k5_sr: 0.15
+  class_c_k5_cem_per_ep: 1.85
+  s_1step_p50_clean: 2.64
+  s_1step_t10_class_c: 8.40
+  s_1step_p50_class_d: 3.64
+  L_hat_p10: 0.31
+  L_hat_p50: 4.84
+  L_hat_p90: 11.49
+  elite_std_p50: 0.181
+  elite_std_p90: 0.257
+
+adarep_params:
+  alpha_delta: 0.06
+  alpha_L: 0.03
+  ema_beta: 0.5
+  gamma: 1.0e-6
+  k_max: 5
+  deviation_signal: s_1step
+
+regimes:
+  - name: clean
+    distractor: null
+    severity: moderate
+  - name: class_c
+    distractor: class_c
+    severity: severe
+    description: "PushT block_nudge 55px + 0.45rad at t=10"
+  - name: class_d
+    distractor: class_d
+    severity: severe
+    visual_severity: moderate
+    description: "Class C severe block_nudge at t=10 + Class B moderate patch t=10..24"
+
+triggers:
+  fixed_k:
+    kind: fixed_k
+    k_max: 5
+    grid: [5, 4, 3, 2]
+    confirm_param: 4
+  random_matched:
+    kind: random
+    k_max: 5
+    trigger_seed: 777
+    grid: [0.0, 0.10, 0.20, 0.35]
+    confirm_param: 0.15
+  planner_cost:
+    kind: planner_cost
+    metric: elite_std
+    k_max: 5
+    grid: [0.25, 0.22, 0.20, 0.18]
+    confirm_param: 0.21
+  fixed_surprise:
+    kind: fixed_surprise
+    signal: s_1step
+    k_max: 5
+    grid: [8.5, 7.0, 6.0, 5.0]
+    confirm_param: 7.0
+  adarep:
+    kind: adarep
+    k_max: 5
+    alpha_delta: 0.06
+    alpha_L: 0.03
+    ema_beta: 0.5
+    gamma: 1.0e-6
+    deviation_signal: s_1step
+    grid: [13.0, 11.0, 9.5, 8.0]
+    confirm_param: 11.0
+
+tasks:
+  pusht:
+    env_name: swm/PushT-v1
+    sweep_seeds: "100-149"
+    confirm_seeds: "100-199"
+    val_seeds: "200-219"
+    confirm_regimes: ["class_c", "class_d"]
+    eval_budget: 50
+    goal_offset_steps: 25
+    eval_goal_mode: online_pusht_near_block

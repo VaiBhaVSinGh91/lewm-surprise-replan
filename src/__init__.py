@@ -1,15 +1,19 @@
-"""Phase 1-3 core modules for LeWM surprise-adaptive replanning."""
+"""Phase 1-4 core modules for LeWM surprise-adaptive replanning."""
 
 from src.adapters import LeWMAdapter, WorldModelAdapter, resolve_dtype
 from src.distractors import (
     CLASS_A_HUE_DEGREES,
     CLASS_B_PATCH_FRACS,
+    CLASS_C_SHOCK_CONFIGS,
     PUSHT_DEFAULT_VARIATIONS,
     ClassAHueDistractor,
     ClassBMovingPatchDistractor,
+    ClassCPhysicalShock,
+    ClassDCombinedDistractor,
     OpTTAStaticDistractor,
     VisualDistractor,
     apply_distractor_to_infos,
+    apply_physical_perturbation,
     build_distractor,
     build_fov_bg_options,
     optta_blur,
@@ -27,6 +31,7 @@ from src.instrumentation import (
     build_action_scaler,
     build_imagenet_transform,
     generate_online_goals,
+    step_world_with_perturbations,
     write_run_meta,
     write_steps_parquet,
 )
@@ -41,6 +46,15 @@ from src.signals import (
     compute_z_step_delta,
     compute_z_to_goal_dist,
 )
+from src.triggers import (
+    AdaRePTrigger,
+    FixedIntervalTrigger,
+    FixedSurpriseTrigger,
+    PlannerCostTrigger,
+    RandomMatchedTrigger,
+    TriggerStrategy,
+    build_trigger,
+)
 
 __all__ = [
     'LeWMAdapter',
@@ -48,12 +62,16 @@ __all__ = [
     'resolve_dtype',
     'CLASS_A_HUE_DEGREES',
     'CLASS_B_PATCH_FRACS',
+    'CLASS_C_SHOCK_CONFIGS',
     'PUSHT_DEFAULT_VARIATIONS',
     'ClassAHueDistractor',
     'ClassBMovingPatchDistractor',
+    'ClassCPhysicalShock',
+    'ClassDCombinedDistractor',
     'OpTTAStaticDistractor',
     'VisualDistractor',
     'apply_distractor_to_infos',
+    'apply_physical_perturbation',
     'build_distractor',
     'build_fov_bg_options',
     'optta_blur',
@@ -69,6 +87,7 @@ __all__ = [
     'build_action_scaler',
     'build_imagenet_transform',
     'generate_online_goals',
+    'step_world_with_perturbations',
     'write_run_meta',
     'write_steps_parquet',
     'compute_action_norm',
@@ -80,4 +99,11 @@ __all__ = [
     'compute_elite_std',
     'compute_z_step_delta',
     'compute_z_to_goal_dist',
+    'TriggerStrategy',
+    'FixedIntervalTrigger',
+    'RandomMatchedTrigger',
+    'PlannerCostTrigger',
+    'FixedSurpriseTrigger',
+    'AdaRePTrigger',
+    'build_trigger',
 ]

@@ -32,6 +32,7 @@ from src.signals import (
     compute_z_step_delta,
     compute_z_to_goal_dist,
 )
+from src.triggers import TriggerStrategy
 
 
 STEP_PARQUET_SCHEMA = pa.schema(
@@ -350,6 +351,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         episode_seeds: Sequence[int] | None = None,
         episode_id_offset: int = 0,
         distractor: Any | None = None,
+        trigger: TriggerStrategy | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -361,6 +363,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         )
         self.adapter = adapter
         self.distractor = distractor
+        self.trigger = trigger
         self._env_name: str | None = env_name
         self._default_episode_seeds: list[int] | None = (
             [int(s) for s in episode_seeds]
@@ -387,8 +390,10 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._plan_block_offset: np.ndarray | None = None
         self._last_elite_std: np.ndarray | None = None
         self._prev_z: list[torch.Tensor | None] = []
+        self._last_z_macro: list[torch.Tensor | None] = []
         self._cached_goal_emb: list[torch.Tensor | None] = []
         self._prev_goal_cost: np.ndarray | None = None
+        self._last_delta_goal_cost: np.ndarray | None = None
         self._records: list[dict[str, Any]] = []
 
     def set_env(self, env: Any) -> None:
@@ -460,9 +465,13 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._plan_block_offset = np.zeros(n_envs, dtype=np.int64)
         self._last_elite_std = np.full(n_envs, float('nan'), dtype=np.float64)
         self._prev_z = [None for _ in range(n_envs)]
+        self._last_z_macro = [None for _ in range(n_envs)]
         self._cached_goal_emb = [None for _ in range(n_envs)]
         self._prev_goal_cost = np.full(n_envs, float('nan'), dtype=np.float64)
+        self._last_delta_goal_cost = np.full(n_envs, float('nan'), dtype=np.float64)
         self._perturbation_active_override = None
+        if self.trigger is not None:
+            self.trigger.reset(n_envs, episode_seeds=seeds_arr)
         if clear_records:
             self._records = []
 
@@ -507,8 +516,17 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._plan_block_offset[env_idx] = 0
         self._last_elite_std[env_idx] = float('nan')
         self._prev_z[env_idx] = None
+        self._last_z_macro[env_idx] = None
         self._cached_goal_emb[env_idx] = None
         self._prev_goal_cost[env_idx] = float('nan')
+        self._last_delta_goal_cost[env_idx] = float('nan')
+        if self.trigger is not None:
+            ep_seed = (
+                int(self._episode_seeds[env_idx])
+                if self._episode_seeds is not None
+                else None
+            )
+            self.trigger.reset_env(env_idx, episode_seed=ep_seed)
 
     def _compute_env_dist_to_goal(
         self, env_idx: int, info_dict: dict[str, Any]
@@ -742,6 +760,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             z_now_i = z_by_env[env_i]
             if step_i == 0:
                 self._z_history[env_i].append(z_now_i)
+                self._last_z_macro[env_i] = z_now_i
                 continue
 
             if len(self._pending_block_actions[env_i]) == self.cfg.action_block:
@@ -781,10 +800,56 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 self._plan_block_offset[env_i] += 1
                 self._z_history[env_i].append(z_now_i)
 
+                z_prev_macro = self._last_z_macro[env_i]
+                z_macro_delta = (
+                    float(compute_z_step_delta(z_now_i, z_prev_macro).item())
+                    if z_prev_macro is not None
+                    else z_step_delta_by_env[env_i]
+                )
+                self._last_z_macro[env_i] = z_now_i
+
+                if self.trigger is not None:
+                    act_np = act_block_i.detach().cpu().numpy().reshape(
+                        self.cfg.action_block, action_dim
+                    )
+                    if 'action' in self.process:
+                        act_np = self.process['action'].inverse_transform(act_np)
+                    macro_act_norm = float(np.linalg.norm(act_np))
+                    ab = max(1, int(self.cfg.action_block))
+                    plan_age_completed = plan_off + 1
+                    signals_i = {
+                        's_1step': s_1step_by_env[env_i],
+                        's_plan_raw': s_plan_by_env[env_i],
+                        's_cos': s_cos_by_env[env_i],
+                        'r_t': r_t_by_env[env_i],
+                        'z_norm': z_norm_by_env[env_i],
+                        'elite_std': float(self._last_elite_std[env_i]),
+                        'delta_goal_cost': float(
+                            self._last_delta_goal_cost[env_i]
+                        ),
+                        'z_step_delta': z_step_delta_by_env[env_i],
+                        'z_macro_delta': z_macro_delta,
+                        'macro_action_norm': macro_act_norm,
+                        'action_norm': macro_act_norm / math.sqrt(float(ab)),
+                    }
+                    if self.trigger.should_replan(
+                        env_i,
+                        plan_age=plan_age_completed,
+                        step_idx=step_i,
+                        macro_step=step_i // ab,
+                        signals=signals_i,
+                    ):
+                        if len(self._action_buffer[env_i]) > 0:
+                            self._action_buffer[env_i].clear()
+                            if self._next_init is not None:
+                                self._next_init[env_i] = 0
+
         # 3. Masked sub-batch CEM replanning ONLY for active envs with empty buffers.
-        replan_idx = [
-            i for i in active_indices if len(self._action_buffer[i]) == 0
-        ]
+        replan_mask = torch.zeros(n_envs, dtype=torch.bool)
+        for env_i in active_indices:
+            if len(self._action_buffer[env_i]) == 0:
+                replan_mask[env_i] = True
+        replan_idx = torch.where(replan_mask)[0].tolist()
         replanned_set = set(replan_idx)
         cem_solve_ms_by_env = {i: float('nan') for i in active_indices}
         goal_cost_by_env = {i: float('nan') for i in active_indices}
@@ -863,9 +928,11 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                     g_cost = float(costs_list[row])
                     goal_cost_by_env[env_i] = g_cost
                     if self.cem_calls_cum[env_i] > 1:
-                        delta_goal_cost_by_env[env_i] = compute_delta_goal_cost(
+                        d_cost = compute_delta_goal_cost(
                             g_cost, float(self._prev_goal_cost[env_i])
                         )
+                        delta_goal_cost_by_env[env_i] = d_cost
+                        self._last_delta_goal_cost[env_i] = d_cost
                     self._prev_goal_cost[env_i] = g_cost
 
         for env_i in active_indices:
@@ -965,3 +1032,44 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         )
         meta_path = write_run_meta(meta, out_dir / meta_name)
         return parquet_path, meta_path
+
+
+def step_world_with_perturbations(
+    world: Any,
+    policy: Any,
+    *,
+    step_idx: int,
+    episode_seeds: Sequence[int],
+    alive_mask: Sequence[bool] | np.ndarray,
+    goal_snapshot: dict[str, np.ndarray] | None = None,
+    perturbation: Any | None = None,
+) -> tuple[np.ndarray, Any, Any, Any]:
+    """Execute one rollout step with optional Phase 4 physical/action perturbations."""
+    from src.distractors import apply_physical_perturbation
+
+    alive = np.asarray(alive_mask, dtype=bool)
+    phys_active = apply_physical_perturbation(
+        world,
+        perturbation,
+        step_idx,
+        episode_seeds,
+        alive_mask=alive,
+    )
+    if perturbation is not None and getattr(policy, 'distractor', None) is None:
+        step_active = alive & bool(perturbation.is_active(step_idx))
+        world.infos['perturbation_active'] = phys_active | step_active
+
+    actions = policy.get_action(world.infos)
+    if perturbation is not None and hasattr(perturbation, 'perturb_action'):
+        actions = perturbation.perturb_action(
+            actions, step_idx, episode_seeds, alive_mask=alive
+        )
+
+    mask = alive if not alive.all() else None
+    _, rewards, terminateds, truncateds, world.infos = world.envs.step(
+        actions, mask=mask
+    )
+    if goal_snapshot is not None:
+        for gk, gv in goal_snapshot.items():
+            world.infos[gk] = gv.copy()
+    return actions, rewards, terminateds, truncateds

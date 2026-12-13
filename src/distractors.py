@@ -1,7 +1,8 @@
-"""Deterministic visual distractors for Phase 3 (H2: Distractor Robustness).
+"""Deterministic visual distractors and physical shocks (Phases 3 & 4).
 
-All distractors are pure functions of ``(episode_seed, step_idx)`` so results are
-bit-for-bit identical across batch sizes (``num_envs=1`` vs ``4``) and GPU shards.
+All distractors and physical shocks are pure functions of ``(episode_seed, step_idx)``
+so results are bit-for-bit identical across batch sizes (``num_envs=1`` vs ``4``) and
+GPU shards.
 """
 
 from __future__ import annotations
@@ -31,6 +32,33 @@ CLASS_B_PATCH_FRACS: dict[str, float] = {
     'mild': 0.10,
     'moderate': 0.18,
     'severe': 0.28,
+}
+
+CLASS_C_SHOCK_CONFIGS: dict[str, dict[str, Any]] = {
+    'mild': {
+        'shock_type': 'block_nudge',
+        'magnitude_px': 25.0,
+        'angle_rad': 0.25,
+        'action_kick': 0.45,
+        'start_step': 10,
+        'end_step': 15,
+    },
+    'moderate': {
+        'shock_type': 'block_nudge',
+        'magnitude_px': 35.0,
+        'angle_rad': 0.35,
+        'action_kick': 0.65,
+        'start_step': 10,
+        'end_step': 15,
+    },
+    'severe': {
+        'shock_type': 'block_nudge',
+        'magnitude_px': 55.0,
+        'angle_rad': 0.45,
+        'action_kick': 0.85,
+        'start_step': 10,
+        'end_step': 15,
+    },
 }
 
 OPTTA_DARK_FACTORS: dict[str, float] = {
@@ -133,11 +161,7 @@ def build_fov_bg_options(
     variation_values: dict[str, Any] | None = None,
     include_pusht_defaults: bool = True,
 ) -> dict[str, Any]:
-    """Build ``World.reset(..., options=...)`` preserving PushT default variations.
-
-    Without ``PUSHT_DEFAULT_VARIATIONS``, passing ``options={'variation': ['background.color']}``
-    would skip sampling ``agent.start_position``, ``block.start_position``, and ``block.angle``.
-    """
+    """Build ``World.reset(..., options=...)`` preserving PushT default variations."""
     opts: dict[str, Any] = {}
     if extra_variations is not None:
         keys = list(PUSHT_DEFAULT_VARIATIONS) if include_pusht_defaults else []
@@ -162,7 +186,7 @@ def _reflect_1d(pos: float, bound: float) -> int:
 
 
 class VisualDistractor(ABC):
-    """Base interface for deterministic Phase 3 visual distractors."""
+    """Base interface for deterministic Phase 3 & 4 visual/physical perturbations."""
 
     name: str
     severity: str
@@ -170,7 +194,7 @@ class VisualDistractor(ABC):
 
     @abstractmethod
     def is_active(self, step_idx: int) -> bool:
-        """Return True if the distractor is active on ``step_idx``."""
+        """Return True if the perturbation is active on ``step_idx``."""
 
     @abstractmethod
     def transform_frame(
@@ -296,8 +320,8 @@ class ClassBMovingPatchDistractor(VisualDistractor):
         x = _reflect_1d(x0 + speed * math.cos(angle) * dt, float(w - pw))
 
         cell = max(4, min(ph, pw) // 4)
-        yy = (np.arange(ph)[:, None] // cell)
-        xx = (np.arange(pw)[None, :] // cell)
+        yy = np.arange(ph)[:, None] // cell
+        xx = np.arange(pw)[None, :] // cell
         parity = ((yy + xx) % 2) == 0
         tile = np.where(parity[..., None], np.uint8(255), np.uint8(15))
         tile = np.broadcast_to(tile, (ph, pw, 3)).copy()
@@ -315,10 +339,217 @@ class ClassBMovingPatchDistractor(VisualDistractor):
         return out
 
 
+class ClassCPhysicalShock(VisualDistractor):
+    """Class C physical shock: deterministic mid-episode block nudge or action kick.
+
+    Pure function of ``(episode_seed, step_idx)``:
+      - ``shock_type='block_nudge'``: displaces PushT block (or Reacher qpos) once at
+        ``step_idx == start_step`` and marks ``perturbation_active`` during
+        ``start_step <= step_idx < end_step`` (or ``step_idx == start_step``).
+      - ``shock_type='action_kick'``: adds a deterministic impulse to the agent
+        action during ``start_step <= step_idx < end_step`` (1 macro-step).
+    """
+
+    def __init__(
+        self,
+        severity: str = 'moderate',
+        shock_type: str | None = None,
+        start_step: int | None = None,
+        end_step: int | None = None,
+        magnitude_px: float | None = None,
+        angle_rad: float | None = None,
+        action_kick: float | None = None,
+    ) -> None:
+        if severity not in CLASS_C_SHOCK_CONFIGS:
+            raise ValueError(
+                f'Unknown severity {severity!r}; expected {sorted(CLASS_C_SHOCK_CONFIGS)}'
+            )
+        cfg = CLASS_C_SHOCK_CONFIGS[severity]
+        self.name = 'class_c'
+        self.severity = severity
+        self.shock_type = str(shock_type or cfg['shock_type'])
+        if self.shock_type not in ('block_nudge', 'action_kick'):
+            raise ValueError(
+                f"shock_type must be 'block_nudge' or 'action_kick', got {self.shock_type!r}"
+            )
+        self.start_step = int(cfg['start_step'] if start_step is None else start_step)
+        self.end_step = int(cfg['end_step'] if end_step is None else end_step)
+        self.magnitude_px = float(
+            cfg['magnitude_px'] if magnitude_px is None else magnitude_px
+        )
+        self.angle_rad = float(cfg['angle_rad'] if angle_rad is None else angle_rad)
+        self.action_kick = float(
+            cfg['action_kick'] if action_kick is None else action_kick
+        )
+        self.apply_to_goal = False
+
+    def is_active(self, step_idx: int) -> bool:
+        t = int(step_idx)
+        if self.shock_type == 'block_nudge':
+            return t == self.start_step
+        return self.start_step <= t < self.end_step
+
+    def transform_frame(
+        self, frame: np.ndarray, episode_seed: int, step_idx: int
+    ) -> np.ndarray:
+        return frame
+
+    def apply_physical_state(
+        self,
+        world: Any,
+        step_idx: int,
+        episode_seeds: Sequence[int],
+        alive_mask: Sequence[bool] | None = None,
+    ) -> np.ndarray:
+        """Apply deterministic physical state shock to ``world`` prior to observation."""
+        n_envs = len(episode_seeds)
+        active = np.zeros(n_envs, dtype=bool)
+        if self.shock_type != 'block_nudge' or int(step_idx) != self.start_step:
+            return active
+
+        h, w = world.infos['pixels'].shape[2:4]
+        for i, ep_seed in enumerate(episode_seeds):
+            if alive_mask is not None and not alive_mask[i]:
+                continue
+            raw = world.envs.envs[i].unwrapped
+            rng = np.random.default_rng((int(ep_seed) * 997 + 13) & 0xFFFFFFFF)
+            ang = float(rng.uniform(0.0, 2.0 * math.pi))
+            sign = float(rng.choice([-1.0, 1.0]))
+
+            if hasattr(raw, 'block') and hasattr(raw, 'space'):
+                dx = self.magnitude_px * math.cos(ang)
+                dy = self.magnitude_px * math.sin(ang)
+                bx = float(np.clip(raw.block.position.x + dx, 70.0, 442.0))
+                by = float(np.clip(raw.block.position.y + dy, 70.0, 442.0))
+                raw.block.position = (bx, by)
+                raw.block.angle = float(raw.block.angle + sign * self.angle_rad)
+                raw.space.step(raw.dt)
+                img = raw.render()
+                if img.shape[:2] != (h, w):
+                    from PIL import Image
+
+                    img = np.array(
+                        Image.fromarray(img).resize((w, h), Image.BILINEAR)
+                    )
+                world.infos['pixels'][i, 0] = img
+                cur_obs = raw._get_obs()
+                if 'state' in world.infos:
+                    world.infos['state'][i, 0] = cur_obs
+                if 'proprio' in world.infos:
+                    world.infos['proprio'][i, 0] = np.concatenate(
+                        (cur_obs[:2], cur_obs[-2:])
+                    )
+                active[i] = True
+            elif hasattr(raw, 'set_state') and hasattr(raw, 'env'):
+                qpos = np.copy(raw.env.physics.data.qpos)
+                qvel = np.copy(raw.env.physics.data.qvel)
+                qpos = qpos + np.array([math.cos(ang), math.sin(ang)]) * self.angle_rad
+                raw.set_state(qpos, qvel)
+                world.infos['pixels'][i, 0] = raw.render(width=w, height=h)
+                if 'qpos' in world.infos:
+                    world.infos['qpos'][i, 0] = qpos
+                active[i] = True
+        return active
+
+    def perturb_action(
+        self,
+        actions: np.ndarray,
+        step_idx: int,
+        episode_seeds: Sequence[int],
+        alive_mask: Sequence[bool] | None = None,
+    ) -> np.ndarray:
+        """Apply deterministic action impulse when ``shock_type == 'action_kick'``."""
+        if self.shock_type != 'action_kick' or not (
+            self.start_step <= int(step_idx) < self.end_step
+        ):
+            return actions
+        out = actions.copy()
+        for i, ep_seed in enumerate(episode_seeds):
+            if alive_mask is not None and not alive_mask[i]:
+                continue
+            if np.isnan(out[i]).any():
+                continue
+            rng = np.random.default_rng((int(ep_seed) * 997 + 71) & 0xFFFFFFFF)
+            ang = float(rng.uniform(0.0, 2.0 * math.pi))
+            kick = np.array(
+                [self.action_kick * math.cos(ang), self.action_kick * math.sin(ang)],
+                dtype=out.dtype,
+            )
+            if kick.shape != out[i].shape:
+                kick = np.resize(kick, out[i].shape).astype(out.dtype)
+            out[i] = np.clip(out[i] + kick, -1.0, 1.0)
+        return out
+
+
+class ClassDCombinedDistractor(VisualDistractor):
+    """Class D combined perturbation: Class C physical shock + Class B visual patch."""
+
+    def __init__(
+        self,
+        severity: str = 'moderate',
+        visual_severity: str = 'moderate',
+        shock_type: str | None = None,
+        start_step: int | None = None,
+        end_step: int | None = None,
+        magnitude_px: float | None = None,
+        angle_rad: float | None = None,
+        action_kick: float | None = None,
+    ) -> None:
+        self.name = 'class_d'
+        self.severity = severity
+        self.physical_shock = ClassCPhysicalShock(
+            severity=severity,
+            shock_type=shock_type,
+            start_step=start_step,
+            end_step=end_step,
+            magnitude_px=magnitude_px,
+            angle_rad=angle_rad,
+            action_kick=action_kick,
+        )
+        self.visual_distractor = ClassBMovingPatchDistractor(
+            severity=visual_severity, start_step=10, end_step=25
+        )
+        self.apply_to_goal = False
+
+    def is_active(self, step_idx: int) -> bool:
+        return self.physical_shock.is_active(
+            step_idx
+        ) or self.visual_distractor.is_active(step_idx)
+
+    def transform_frame(
+        self, frame: np.ndarray, episode_seed: int, step_idx: int
+    ) -> np.ndarray:
+        return self.visual_distractor.transform_frame(
+            frame, episode_seed=episode_seed, step_idx=step_idx
+        )
+
+    def apply_physical_state(
+        self,
+        world: Any,
+        step_idx: int,
+        episode_seeds: Sequence[int],
+        alive_mask: Sequence[bool] | None = None,
+    ) -> np.ndarray:
+        return self.physical_shock.apply_physical_state(
+            world, step_idx, episode_seeds, alive_mask=alive_mask
+        )
+
+    def perturb_action(
+        self,
+        actions: np.ndarray,
+        step_idx: int,
+        episode_seeds: Sequence[int],
+        alive_mask: Sequence[bool] | None = None,
+    ) -> np.ndarray:
+        return self.physical_shock.perturb_action(
+            actions, step_idx, episode_seeds, alive_mask=alive_mask
+        )
+
+
 def build_distractor(
-    name: str | None, severity: str = 'moderate'
+    name: str | None, severity: str = 'moderate', **kwargs: Any
 ) -> VisualDistractor | None:
-    """Factory returning a Phase 3 ``VisualDistractor`` or ``None`` for clean."""
+    """Factory returning a Phase 3/4 ``VisualDistractor`` or ``None`` for clean."""
     if name is None or str(name).lower() in ('none', 'clean', ''):
         return None
     key = str(name).lower()
@@ -328,11 +559,31 @@ def build_distractor(
         return ClassAHueDistractor(severity=severity)
     if key in ('class_b', 'transient_moving_patch', 'moving_patch'):
         return ClassBMovingPatchDistractor(severity=severity)
+    if key in ('class_c', 'physical_shock'):
+        return ClassCPhysicalShock(severity=severity, **kwargs)
+    if key in ('class_d', 'combined', 'combined_shock'):
+        return ClassDCombinedDistractor(severity=severity, **kwargs)
     if key.startswith('optta_'):
         return OpTTAStaticDistractor(kind=key[len('optta_') :], severity=severity)
     if key in ('hue', 'dark', 'contrast', 'blur', 'snp', 'shift'):
         return OpTTAStaticDistractor(kind=key, severity=severity)
-    raise ValueError(f'Unknown Phase 3 distractor {name!r}')
+    raise ValueError(f'Unknown distractor {name!r}')
+
+
+def apply_physical_perturbation(
+    world: Any,
+    perturbation: VisualDistractor | None,
+    step_idx: int,
+    episode_seeds: Sequence[int],
+    alive_mask: Sequence[bool] | None = None,
+) -> np.ndarray:
+    """Apply physical state shock (if ``perturbation`` supports it) to ``world``."""
+    n_envs = len(episode_seeds)
+    if perturbation is None or not hasattr(perturbation, 'apply_physical_state'):
+        return np.zeros(n_envs, dtype=bool)
+    return perturbation.apply_physical_state(
+        world, step_idx, episode_seeds, alive_mask=alive_mask
+    )
 
 
 def _apply_to_image_array(
