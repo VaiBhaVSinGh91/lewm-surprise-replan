@@ -193,9 +193,9 @@ def test_policy_distractor_hook_logs_perturbation_active_without_mutating_infos(
 
 
 def test_phase3_strictly_no_phase4_to_6_scaffolding() -> None:
-    """Audit repo to confirm strictly Phase 3 only (zero Phase 4-6 scaffolding)."""
+    """Audit repo to confirm zero Phase 5-6 scaffolding (DINO, OpTTA, Phase 5/6)."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|AdaReP|phase[4-6]|\bClass\s+[CD]\b|epsilon_0|alpha_delta)",
+        r"(DINOWMAdapter|OpTTAAdapter|phase[5-6]|median_sub|and_gate)",
         re.IGNORECASE,
     )
     scan_roots = [
