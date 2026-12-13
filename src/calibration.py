@@ -613,3 +613,324 @@ def audit_qualitative_cases(
         "fn_failures_myopia": fn_df[keep_cols].to_dict(orient="records"),
         "fp_successes": fp_df[keep_cols].to_dict(orient="records"),
     }
+
+
+H2_SIGNALS: tuple[str, ...] = (
+    "s_1step",
+    "s_plan_norm",
+    "s_cos",
+    "r_t",
+    "elite_std",
+    "goal_cost",
+)
+
+H2_GEOMETRY_COLS: tuple[str, ...] = (
+    "s_1step",
+    "s_plan_norm",
+    "s_cos",
+    "r_t",
+    "z_norm",
+    "elite_std",
+    "goal_cost",
+)
+
+
+def _episode_success_rate(df: pd.DataFrame) -> tuple[float, int, int, int]:
+    """Return ``(sr_pct, n_episodes, n_success, n_fail)`` over unique episodes."""
+    work = df if "_ep_uid" in df.columns else df.assign(_ep_uid=_episode_uid_series(df))
+    ep_succ = (
+        work.groupby("_ep_uid", sort=False)["episode_success"]
+        .first()
+        .astype(bool)
+    )
+    n_ep = int(len(ep_succ))
+    n_succ = int(ep_succ.sum())
+    n_fail = n_ep - n_succ
+    sr_pct = float(n_succ / n_ep * 100.0) if n_ep > 0 else float("nan")
+    return sr_pct, n_ep, n_succ, n_fail
+
+
+def _compute_latent_geometry_stats(df: pd.DataFrame) -> dict[str, Any]:
+    """Summarize mean/peak surprise & latent geometry overall and by perturbation_active."""
+    stats: dict[str, Any] = {}
+    has_perturb = "perturbation_active" in df.columns
+    active_mask = (
+        df["perturbation_active"].astype(bool)
+        if has_perturb
+        else pd.Series(False, index=df.index)
+    )
+
+    def _agg_slice(sub: pd.DataFrame, prefix: str) -> None:
+        for col in H2_GEOMETRY_COLS:
+            if col not in sub.columns:
+                stats[f"{prefix}mean_{col}"] = float("nan")
+                stats[f"{prefix}peak_{col}"] = float("nan")
+                continue
+            vals = sub[col].to_numpy(dtype=np.float64)
+            finite = vals[np.isfinite(vals)]
+            stats[f"{prefix}mean_{col}"] = (
+                float(np.mean(finite)) if len(finite) else float("nan")
+            )
+            stats[f"{prefix}peak_{col}"] = (
+                float(np.max(finite)) if len(finite) else float("nan")
+            )
+
+    _agg_slice(df, "")
+    stats["n_steps_total"] = int(len(df))
+    stats["n_steps_active"] = int(active_mask.sum()) if has_perturb else 0
+    _agg_slice(df[active_mask], "active_")
+    _agg_slice(df[~active_mask], "inactive_")
+    return stats
+
+
+def fit_frozen_h2_calibration(
+    clean_cal_df: pd.DataFrame,
+    *,
+    signals: tuple[str, ...] = H2_SIGNALS,
+    alphas: tuple[float, ...] = (0.05, 0.10),
+    min_bin_count: int = 25,
+) -> dict[str, Any]:
+    """Fit age medians, global CP thresholds, and time-varying CP bands strictly on D_cal^+."""
+    cal_pos_raw = select_clean_successes(clean_cal_df)
+    age_medians = fit_plan_age_medians(cal_pos_raw)
+    cal_pos = add_derived_surprise_signals(cal_pos_raw, age_medians=age_medians)
+
+    present = [s for s in signals if s in cal_pos.columns]
+    global_cal: dict[str, dict[str, dict[str, Any]]] = {}
+    tv_cal: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for sig in present:
+        global_cal[sig] = {}
+        tv_cal[sig] = {}
+        for alpha in alphas:
+            akey = f"alpha_{alpha:.2f}"
+            global_cal[sig][akey] = calibrate_global_threshold(cal_pos, sig, alpha)
+            tv_cal[sig][akey] = calibrate_time_varying_band(
+                cal_pos, sig, alpha, min_bin_count=min_bin_count
+            )
+
+    return {
+        "n_cal_pos_episodes": int(cal_pos["_ep_uid"].nunique()),
+        "age_medians": {int(k): float(v) for k, v in age_medians.items()},
+        "signals": present,
+        "alphas": [float(a) for a in alphas],
+        "global_cp": global_cal,
+        "time_varying_cp": tv_cal,
+    }
+
+
+def evaluate_h2_condition(
+    clean_cal_df: pd.DataFrame,
+    clean_test_df: pd.DataFrame | None,
+    dist_df: pd.DataFrame,
+    condition_name: str,
+    *,
+    signals: tuple[str, ...] = H2_SIGNALS,
+    alphas: tuple[float, ...] = (0.05, 0.10),
+    n_boot: int = 1000,
+    boot_seed: int = 42,
+    frozen_cal: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate a distracted condition using frozen Phase 2 thresholds from D_cal^+."""
+    frozen = frozen_cal or fit_frozen_h2_calibration(
+        clean_cal_df, signals=signals, alphas=alphas
+    )
+    age_medians = frozen["age_medians"]
+
+    clean_sr_pct = float("nan")
+    if clean_test_df is not None and not clean_test_df.empty:
+        clean_sr_pct, _, _, _ = _episode_success_rate(clean_test_df)
+
+    dist_work = add_derived_surprise_signals(dist_df, age_medians=age_medians)
+    plan_sr_pct, n_ep, n_succ, n_fail = _episode_success_rate(dist_work)
+    sr_drop_pp = (
+        float(clean_sr_pct - plan_sr_pct) if np.isfinite(clean_sr_pct) else float("nan")
+    )
+
+    per_signal: dict[str, Any] = {}
+    for sig in frozen["signals"]:
+        if sig not in dist_work.columns:
+            continue
+        sig_res: dict[str, Any] = {"global_cp": {}, "time_varying_cp": {}}
+        for alpha in alphas:
+            akey = f"alpha_{alpha:.2f}"
+            g_cal = frozen["global_cp"][sig][akey]
+            g_ep = _evaluate_episode_alarms(dist_work, sig, eta=g_cal["eta"])
+            y_g = g_ep["y_fail"].to_numpy(dtype=int)
+            s_g = g_ep["score"].to_numpy(dtype=np.float64)
+            a_g = g_ep["alarm"].to_numpy(dtype=bool)
+            dt_g = g_ep["dt_norm"].to_numpy(dtype=np.float64)
+            g_m = _compute_binary_metrics_from_ep_arrays(y_g, s_g, a_g, dt_g)
+            succ_mask_g = y_g == 0
+            benign_fpr_g = (
+                float(np.mean(a_g[succ_mask_g])) if succ_mask_g.any() else float("nan")
+            )
+            g_cis = (
+                paired_bootstrap_ci(y_g, s_g, a_g, dt_g, n_boot=n_boot, seed=boot_seed)
+                if n_boot > 0
+                else {}
+            )
+            sig_res["global_cp"][akey] = {
+                **g_cal,
+                **g_m,
+                "benign_ood_fpr": benign_fpr_g,
+                "n_benign_ood_successes": int(succ_mask_g.sum()),
+                "bootstrap_ci_95": g_cis,
+            }
+
+            tv_cal = frozen["time_varying_cp"][sig][akey]
+            tv_ep = _evaluate_episode_alarms(dist_work, sig, band=tv_cal)
+            y_tv = tv_ep["y_fail"].to_numpy(dtype=int)
+            s_tv = tv_ep["score"].to_numpy(dtype=np.float64)
+            a_tv = tv_ep["alarm"].to_numpy(dtype=bool)
+            dt_tv = tv_ep["dt_norm"].to_numpy(dtype=np.float64)
+            tv_m = _compute_binary_metrics_from_ep_arrays(y_tv, s_tv, a_tv, dt_tv)
+            succ_mask_tv = y_tv == 0
+            benign_fpr_tv = (
+                float(np.mean(a_tv[succ_mask_tv]))
+                if succ_mask_tv.any()
+                else float("nan")
+            )
+            tv_cis = (
+                paired_bootstrap_ci(
+                    y_tv, s_tv, a_tv, dt_tv, n_boot=n_boot, seed=boot_seed
+                )
+                if n_boot > 0
+                else {}
+            )
+            sig_res["time_varying_cp"][akey] = {
+                "signal": sig,
+                "alpha": float(alpha),
+                "tail_start_macro_step": tv_cal["tail_start_macro_step"],
+                "tail_threshold": tv_cal["tail_threshold"],
+                **tv_m,
+                "benign_ood_fpr": benign_fpr_tv,
+                "n_benign_ood_successes": int(succ_mask_tv.sum()),
+                "bootstrap_ci_95": tv_cis,
+            }
+        per_signal[sig] = sig_res
+
+    return {
+        "condition": condition_name,
+        "n_episodes": n_ep,
+        "n_success": n_succ,
+        "n_fail": n_fail,
+        "clean_sr_pct": clean_sr_pct,
+        "plan_sr_pct": plan_sr_pct,
+        "sr_drop_pp": sr_drop_pp,
+        "n_cal_pos_episodes": frozen["n_cal_pos_episodes"],
+        "age_medians": age_medians,
+        "latent_geometry": _compute_latent_geometry_stats(dist_work),
+        "signals": per_signal,
+    }
+
+
+def evaluate_h2_suite(
+    clean_cal_df: pd.DataFrame,
+    clean_test_df: pd.DataFrame | None,
+    condition_dfs: dict[str, pd.DataFrame],
+    *,
+    env_label: str = "env",
+    signals: tuple[str, ...] = H2_SIGNALS,
+    alphas: tuple[float, ...] = (0.05, 0.10),
+    n_boot: int = 1000,
+    boot_seed: int = 42,
+) -> dict[str, Any]:
+    """Run frozen H2 evaluation across clean reference and all distractor conditions."""
+    frozen = fit_frozen_h2_calibration(
+        clean_cal_df, signals=signals, alphas=alphas
+    )
+    clean_ref = None
+    if clean_test_df is not None and not clean_test_df.empty:
+        clean_ref = evaluate_h2_condition(
+            clean_cal_df,
+            clean_test_df,
+            clean_test_df,
+            "clean",
+            signals=signals,
+            alphas=alphas,
+            n_boot=n_boot,
+            boot_seed=boot_seed,
+            frozen_cal=frozen,
+        )
+
+    cond_results: dict[str, Any] = {}
+    for cond_name, dist_df in condition_dfs.items():
+        cond_results[cond_name] = evaluate_h2_condition(
+            clean_cal_df,
+            clean_test_df,
+            dist_df,
+            cond_name,
+            signals=signals,
+            alphas=alphas,
+            n_boot=n_boot,
+            boot_seed=boot_seed,
+            frozen_cal=frozen,
+        )
+
+    return {
+        "env_label": env_label,
+        "frozen_calibration": frozen,
+        "clean_reference": clean_ref,
+        "conditions": cond_results,
+    }
+
+
+def build_ledger_c_rows(
+    h2_suite_res: dict[str, Any],
+    *,
+    alpha: float = 0.05,
+    signals: tuple[str, ...] | None = None,
+) -> list[dict[str, Any]]:
+    """Flatten ``evaluate_h2_suite`` results into Ledger C rows."""
+    env_label = h2_suite_res.get("env_label", "env")
+    akey = f"alpha_{alpha:.2f}"
+    entries: list[tuple[str, dict[str, Any]]] = []
+    if h2_suite_res.get("clean_reference") is not None:
+        entries.append(("clean", h2_suite_res["clean_reference"]))
+    for cname, cres in h2_suite_res.get("conditions", {}).items():
+        entries.append((cname, cres))
+
+    rows: list[dict[str, Any]] = []
+    for cname, cres in entries:
+        geom = cres.get("latent_geometry", {})
+        sig_dict = cres.get("signals", {})
+        target_sigs = signals or tuple(sig_dict.keys())
+        for sig in target_sigs:
+            if sig not in sig_dict:
+                continue
+            g = sig_dict[sig].get("global_cp", {}).get(akey, {})
+            tv = sig_dict[sig].get("time_varying_cp", {}).get(akey, {})
+            rows.append(
+                {
+                    "env": env_label,
+                    "condition": cname,
+                    "signal": sig,
+                    "alpha": float(alpha),
+                    "n_episodes": cres.get("n_episodes", 0),
+                    "plan_sr_pct": cres.get("plan_sr_pct", float("nan")),
+                    "sr_drop_pp": cres.get("sr_drop_pp", float("nan")),
+                    "eta_frozen": g.get("eta", float("nan")),
+                    "auroc": g.get("auroc", float("nan")),
+                    "auprc": g.get("auprc", float("nan")),
+                    "precision": g.get("precision", float("nan")),
+                    "tpr": g.get("tpr", float("nan")),
+                    "fpr": g.get("fpr", float("nan")),
+                    "benign_ood_fpr": g.get("benign_ood_fpr", float("nan")),
+                    "n_benign_ood_successes": g.get("n_benign_ood_successes", 0),
+                    "dt": g.get("dt_detected_mean", float("nan")),
+                    "twa": g.get("twa", float("nan")),
+                    "tv_tpr": tv.get("tpr", float("nan")),
+                    "tv_benign_ood_fpr": tv.get("benign_ood_fpr", float("nan")),
+                    "mean_s_1step": geom.get("mean_s_1step", float("nan")),
+                    "mean_s_cos": geom.get("mean_s_cos", float("nan")),
+                    "mean_r_t": geom.get("mean_r_t", float("nan")),
+                    "mean_z_norm": geom.get("mean_z_norm", float("nan")),
+                    "active_mean_s_1step": geom.get("active_mean_s_1step", float("nan")),
+                    "active_mean_s_cos": geom.get("active_mean_s_cos", float("nan")),
+                    "active_mean_r_t": geom.get("active_mean_r_t", float("nan")),
+                    "inactive_mean_s_1step": geom.get("inactive_mean_s_1step", float("nan")),
+                }
+            )
+    return rows
+

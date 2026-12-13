@@ -19,15 +19,21 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.calibration import (
+    H2_SIGNALS,
     PRIMARY_H1_SIGNALS,
     audit_qualitative_cases,
+    build_ledger_c_rows,
     evaluate_all_signals_h1,
+    evaluate_h2_suite,
     split_cal_test_by_seeds,
 )
 from src.plotting import (
     build_table1_rows,
+    format_ledger_c_markdown,
     format_table1_markdown,
     plot_figure1_h1,
+    plot_figure2_h2,
+    plot_figure3_h2,
 )
 
 
@@ -116,14 +122,169 @@ def analyze_dataframe(
     }
 
 
+def _resolve_parquet_path(path_arg: str) -> Path:
+    pq_input = Path(path_arg)
+    if pq_input.is_dir():
+        pq_path = pq_input / "steps.parquet"
+        if not pq_path.exists():
+            candidates = sorted(pq_input.glob("steps*.parquet"))
+            if not candidates:
+                raise FileNotFoundError(f"No steps*.parquet found in {pq_input}")
+            pq_path = candidates[0]
+        return pq_path
+    return pq_input
+
+
+def _discover_h2_conditions(
+    conditions_args: list[str], phase3_dir: str | None
+) -> dict[str, Path]:
+    discovered: dict[str, Path] = {}
+    for item in conditions_args:
+        for token in item.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if "=" in token:
+                name, p_str = token.split("=", 1)
+                discovered[name.strip()] = _resolve_parquet_path(p_str.strip())
+            else:
+                p = _resolve_parquet_path(token)
+                discovered[p.parent.name] = p
+
+    if phase3_dir:
+        root = Path(phase3_dir)
+        for sub in sorted(root.iterdir()):
+            if sub.is_dir() and (sub / "steps.parquet").exists():
+                discovered.setdefault(sub.name, sub / "steps.parquet")
+
+    if not discovered:
+        raise ValueError(
+            "H2 mode requires --conditions name=path ... or --phase3-dir <dir>."
+        )
+    return discovered
+
+
+def run_h2_mode(args: argparse.Namespace) -> int:
+    clean_pq = _resolve_parquet_path(args.clean_parquet or args.parquet)
+    clean_df = pd.read_parquet(clean_pq)
+    if clean_df.empty:
+        raise ValueError(f"Clean parquet {clean_pq} is empty.")
+
+    meta_path = (
+        Path(args.run_meta)
+        if args.run_meta
+        else (clean_pq.parent / "run_meta.json")
+    )
+    run_meta = (
+        json.loads(meta_path.read_text(encoding="utf-8"))
+        if meta_path.exists()
+        else None
+    )
+
+    cal_seeds, clean_test_seeds = _infer_cal_test_seeds(
+        clean_df,
+        run_meta,
+        args.cal_seeds,
+        args.clean_test_seeds or args.test_seeds,
+    )
+    clean_cal_df, clean_test_df = split_cal_test_by_seeds(
+        clean_df, cal_seeds, clean_test_seeds
+    )
+
+    env_label = args.env_label or (
+        str(clean_df["env_name"].iloc[0])
+        if "env_name" in clean_df.columns
+        else clean_pq.parent.name
+    )
+    fig_slug = env_label.replace("/", "_").replace(":", "_")
+
+    cond_paths = _discover_h2_conditions(args.conditions, args.phase3_dir)
+    cond_dfs = {cname: pd.read_parquet(cpath) for cname, cpath in cond_paths.items()}
+
+    output_dir = (
+        Path(args.output_dir)
+        if args.output_dir
+        else (
+            Path(args.phase3_dir) / "h2_analysis"
+            if args.phase3_dir
+            else clean_pq.parent / "h2_analysis"
+        )
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    h2_res = evaluate_h2_suite(
+        clean_cal_df,
+        clean_test_df,
+        cond_dfs,
+        env_label=env_label,
+        signals=H2_SIGNALS,
+        alphas=(0.05, 0.10),
+        n_boot=args.n_boot,
+        boot_seed=args.boot_seed,
+    )
+    rows = build_ledger_c_rows(h2_res, alpha=args.alpha)
+    ledger_df = pd.DataFrame(rows)
+
+    csv_path = output_dir / "ledger_c.csv"
+    md_path = output_dir / "ledger_c.md"
+    json_path = output_dir / "h2_summary.json"
+    fig2_path = plot_figure2_h2(
+        h2_res,
+        output_dir / f"figure2_{fig_slug}.png",
+        alpha=args.alpha,
+        title_prefix=f"H2 ({env_label})",
+    )
+    fig3_path = plot_figure3_h2(
+        clean_cal_df,
+        clean_test_df,
+        cond_dfs,
+        h2_res,
+        output_dir / f"figure3_{fig_slug}.png",
+        title_prefix=f"H2 ({env_label})",
+    )
+
+    h2_payload = {
+        "mode": "h2",
+        "clean_parquet": str(clean_pq),
+        "cal_seeds": cal_seeds,
+        "clean_test_seeds": clean_test_seeds,
+        "conditions": {k: str(v) for k, v in cond_paths.items()},
+        "figure2_path": str(fig2_path),
+        "figure3_path": str(fig3_path),
+        "results": h2_res,
+    }
+    ledger_df.to_csv(csv_path, index=False)
+    md_text = format_ledger_c_markdown(rows)
+    md_path.write_text(md_text, encoding="utf-8")
+    json_path.write_text(json.dumps(h2_payload, indent=2), encoding="utf-8")
+
+    print(
+        f"[analyze_results:h2] Wrote {json_path}, {csv_path}, {md_path}, "
+        f"{fig2_path}, {fig3_path}"
+    )
+    print(md_text, flush=True)
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Analyze Phase 2 H1 Parquet telemetry into Table 1 & Figure 1."
+        description="Analyze Phase 2 H1 / Phase 3 H2 Parquet telemetry."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["h1", "h2"],
+        default="h1",
+        help="Analysis mode: h1 (Phase 2 Table 1/Fig 1) or h2 (Phase 3 Ledger C/Fig 2-3).",
     )
     parser.add_argument(
         "--parquet",
-        required=True,
-        help="Path to steps.parquet (or directory containing steps*.parquet).",
+        default=None,
+        help="Path to steps.parquet (or directory containing steps*.parquet) for h1.",
+    )
+    parser.add_argument(
+        "--clean-parquet",
+        default=None,
+        help="Path to Phase 2 clean steps.parquet for frozen h2 calibration.",
     )
     parser.add_argument(
         "--run-meta",
@@ -132,8 +293,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--cal-seeds", default=None, help="Calibration seeds e.g. '0-99'.")
     parser.add_argument("--test-seeds", default=None, help="Test seeds e.g. '100-199'.")
+    parser.add_argument(
+        "--clean-test-seeds",
+        default=None,
+        help="Clean test seeds in --clean-parquet for h2 reference baseline.",
+    )
+    parser.add_argument(
+        "--conditions",
+        nargs="*",
+        default=[],
+        help="H2 distracted parquet specs: name=path/to/steps.parquet ...",
+    )
+    parser.add_argument(
+        "--phase3-dir",
+        default=None,
+        help="Directory containing <condition>/steps.parquet subdirectories for h2.",
+    )
     parser.add_argument("--env-label", default=None, help="Optional environment label override.")
-    parser.add_argument("--output-dir", default=None, help="Output directory for H1 artifacts.")
+    parser.add_argument("--output-dir", default=None, help="Output directory for analysis artifacts.")
     parser.add_argument("--n-boot", type=int, default=1000, help="Paired bootstrap replicates.")
     parser.add_argument("--boot-seed", type=int, default=42)
     parser.add_argument("--audit-signal", default="s_plan_norm")
@@ -143,16 +320,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    pq_input = Path(args.parquet)
-    if pq_input.is_dir():
-        pq_path = pq_input / "steps.parquet"
-        if not pq_path.exists():
-            candidates = sorted(pq_input.glob("steps*.parquet"))
-            if not candidates:
-                raise FileNotFoundError(f"No steps*.parquet found in {pq_input}")
-            pq_path = candidates[0]
-    else:
-        pq_path = pq_input
+    if args.mode == "h2":
+        return run_h2_mode(args)
+    if not args.parquet:
+        raise ValueError("--parquet is required when --mode h1.")
+    pq_path = _resolve_parquet_path(args.parquet)
 
     output_dir = Path(args.output_dir) if args.output_dir else (pq_path.parent / "h1_analysis")
     output_dir.mkdir(parents=True, exist_ok=True)

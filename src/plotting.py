@@ -229,3 +229,212 @@ def plot_figure1_h1(
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
+
+
+def format_ledger_c_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Ledger C H2 distractor rows as a clean Markdown table."""
+    header = (
+        "| Env | Condition | Signal | SR (%) | Drop (pp) | AUROC | AUPRC | TPR | Benign-OOD FPR | DT | TWA | mean s_1step | mean r_t |\n"
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        lines.append(
+            f"| {r['env']} | `{r['condition']}` | `{r['signal']}` | "
+            f"{_fmt_num(r['plan_sr_pct'], 1)} | {_fmt_num(r['sr_drop_pp'], 1)} | "
+            f"{_fmt_num(r['auroc'])} | {_fmt_num(r['auprc'])} | "
+            f"{_fmt_num(r['tpr'])} | {_fmt_num(r['benign_ood_fpr'])} | "
+            f"{_fmt_num(r['dt'])} | {_fmt_num(r['twa'])} | "
+            f"{_fmt_num(r['mean_s_1step'], 2)} | {_fmt_num(r['mean_r_t'], 2)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def plot_figure2_h2(
+    h2_suite_res: dict[str, Any],
+    out_path: str | Path,
+    *,
+    signals: tuple[str, ...] = ("s_1step", "s_plan_norm", "s_cos", "r_t"),
+    alpha: float = 0.05,
+    title_prefix: str = "H2 Distractor Robustness",
+) -> Path:
+    """Render Figure 2: Plan SR %, Failure AUROC, and Benign-OOD FPR across conditions."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    akey = f"alpha_{alpha:.2f}"
+
+    cond_items: list[tuple[str, dict[str, Any]]] = []
+    if h2_suite_res.get("clean_reference") is not None:
+        cond_items.append(("clean", h2_suite_res["clean_reference"]))
+    for cname, cres in h2_suite_res.get("conditions", {}).items():
+        cond_items.append((cname, cres))
+
+    labels = [c[0] for c in cond_items]
+    x = np.arange(len(labels))
+    srs = [float(c[1].get("plan_sr_pct", np.nan)) for c in cond_items]
+
+    fig, (ax_sr, ax_auc, ax_fpr) = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=160)
+
+    # Panel 1: Plan SR (%)
+    colors = [
+        "#4c72b0" if lb == "clean" else ("#dd8452" if "class_a" in lb else "#55a868")
+        for lb in labels
+    ]
+    ax_sr.bar(x, srs, color=colors, alpha=0.88, edgecolor="black", linewidth=0.6)
+    if srs and np.isfinite(srs[0]) and labels[0] == "clean":
+        ax_sr.axhline(srs[0], color="#4c72b0", ls="--", lw=1.2, label=f"clean={srs[0]:.1f}%")
+        ax_sr.legend(fontsize=8)
+    ax_sr.set_title(f"{title_prefix}: Plan SR (%)")
+    ax_sr.set_xticks(x)
+    ax_sr.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
+    ax_sr.set_ylabel("Success Rate (%)")
+    ax_sr.set_ylim(0, 105)
+
+    # Panel 2 & 3: AUROC & Benign-OOD FPR across signals
+    for sig in signals:
+        aurocs: list[float] = []
+        benign_fprs: list[float] = []
+        for _, cres in cond_items:
+            g = cres.get("signals", {}).get(sig, {}).get("global_cp", {}).get(akey, {})
+            aurocs.append(float(g.get("auroc", np.nan)))
+            benign_fprs.append(float(g.get("benign_ood_fpr", np.nan)))
+        ax_auc.plot(x, aurocs, "o-", lw=1.6, ms=5, label=sig)
+        ax_fpr.plot(x, benign_fprs, "s-", lw=1.6, ms=5, label=sig)
+
+    ax_auc.axhline(0.5, color="k", ls=":", lw=1.0, alpha=0.5)
+    ax_auc.set_title(f"{title_prefix}: Failure AUROC")
+    ax_auc.set_xticks(x)
+    ax_auc.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
+    ax_auc.set_ylabel("AUROC")
+    ax_auc.set_ylim(0, 1.05)
+    ax_auc.legend(fontsize=8, loc="lower left")
+
+    ax_fpr.axhline(alpha, color="#d62728", ls="--", lw=1.2, label=f"target alpha={alpha:.2f}")
+    ax_fpr.set_title(f"{title_prefix}: Benign-OOD FPR (Frozen eta)")
+    ax_fpr.set_xticks(x)
+    ax_fpr.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
+    ax_fpr.set_ylabel("Benign-OOD FPR")
+    ax_fpr.set_ylim(-0.02, 1.05)
+    ax_fpr.legend(fontsize=8, loc="upper left")
+
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_figure3_h2(
+    clean_cal_df: pd.DataFrame,
+    clean_test_df: pd.DataFrame | None,
+    condition_dfs: dict[str, pd.DataFrame],
+    h2_suite_res: dict[str, Any],
+    out_path: str | Path,
+    *,
+    title_prefix: str = "H2 Latent Geometry Diagnostic",
+) -> Path:
+    """Render Figure 3: s_1step vs s_cos vs SIGReg r_t and Class B active-window timeline."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    entries: list[tuple[str, dict[str, Any]]] = []
+    if h2_suite_res.get("clean_reference") is not None:
+        entries.append(("clean", h2_suite_res["clean_reference"]))
+    for cname, cres in h2_suite_res.get("conditions", {}).items():
+        entries.append((cname, cres))
+
+    labels = [e[0] for e in entries]
+    x = np.arange(len(labels))
+
+    fig, (ax_geom, ax_scatter, ax_tl) = plt.subplots(1, 3, figsize=(16.0, 4.8), dpi=160)
+
+    # Panel 1: Normalized geometry shifts relative to clean (or raw means)
+    s1_means = [float(e[1]["latent_geometry"].get("mean_s_1step", np.nan)) for e in entries]
+    sc_means = [float(e[1]["latent_geometry"].get("mean_s_cos", np.nan)) for e in entries]
+    rt_means = [float(e[1]["latent_geometry"].get("mean_r_t", np.nan)) for e in entries]
+
+    s1_base = s1_means[0] if (s1_means and np.isfinite(s1_means[0]) and s1_means[0] > 0) else 1.0
+    sc_base = sc_means[0] if (sc_means and np.isfinite(sc_means[0]) and sc_means[0] > 0) else 1.0
+    rt_base = rt_means[0] if (rt_means and np.isfinite(rt_means[0]) and rt_means[0] > 0) else 1.0
+
+    w = 0.25
+    ax_geom.bar(x - w, np.array(s1_means) / s1_base, width=w, label="s_1step / clean")
+    ax_geom.bar(x, np.array(sc_means) / sc_base, width=w, label="s_cos / clean")
+    ax_geom.bar(x + w, np.array(rt_means) / rt_base, width=w, label="r_t / clean")
+    ax_geom.axhline(1.0, color="k", ls=":", lw=1.0)
+    ax_geom.set_title(f"{title_prefix}: Relative Geometry Shift")
+    ax_geom.set_xticks(x)
+    ax_geom.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
+    ax_geom.set_ylabel("Ratio vs Clean Mean")
+    ax_geom.legend(fontsize=8)
+
+    # Panel 2: Step-level s_1step vs SIGReg r_t scatter for Clean vs Class A vs Class B
+    pick_frames: list[tuple[str, pd.DataFrame, str]] = []
+    if clean_test_df is not None and not clean_test_df.empty:
+        pick_frames.append(("clean", clean_test_df, "#4c72b0"))
+    for cname, cdf in condition_dfs.items():
+        if "class_a" in cname and not any("class_a" in p[0] for p in pick_frames):
+            pick_frames.append((cname, cdf, "#dd8452"))
+        if "class_b" in cname and not any("class_b" in p[0] for p in pick_frames):
+            pick_frames.append((cname, cdf, "#55a868"))
+    for pname, pdf, col in pick_frames:
+        sub = pdf[np.isfinite(pdf["s_1step"]) & np.isfinite(pdf["r_t"])]
+        if len(sub) > 500:
+            sub = sub.sample(500, random_state=42)
+        if not sub.empty:
+            ax_scatter.scatter(
+                sub["r_t"],
+                sub["s_1step"],
+                s=14,
+                alpha=0.45,
+                color=col,
+                label=pname,
+            )
+    ax_scatter.set_title(f"{title_prefix}: s_1step vs SIGReg r_t")
+    ax_scatter.set_xlabel("SIGReg Shell Drift r_t")
+    ax_scatter.set_ylabel("1-Step Surprise s_1step")
+    if pick_frames:
+        ax_scatter.legend(fontsize=8)
+
+    # Panel 3: Class B active-window timeline (10 <= step_idx < 25)
+    class_b_candidates = [
+        (cname, cdf) for cname, cdf in condition_dfs.items() if "class_b" in cname
+    ]
+    if class_b_candidates:
+        cb_name, cb_df = class_b_candidates[min(1, len(class_b_candidates) - 1)]
+        if clean_test_df is not None and not clean_test_df.empty:
+            cl_grp = (
+                clean_test_df[np.isfinite(clean_test_df["s_1step"])]
+                .groupby("step_idx")["s_1step"]
+                .mean()
+            )
+            if not cl_grp.empty:
+                ax_tl.plot(cl_grp.index, cl_grp.values, "o--", color="#4c72b0", label="clean s_1step")
+        cb_s1 = cb_df[np.isfinite(cb_df["s_1step"])].groupby("step_idx")["s_1step"].mean()
+        cb_rt = cb_df[np.isfinite(cb_df["r_t"])].groupby("step_idx")["r_t"].mean()
+        if not cb_s1.empty:
+            ax_tl.plot(cb_s1.index, cb_s1.values, "s-", color="#55a868", label=f"{cb_name} s_1step")
+        if not cb_rt.empty:
+            ax_tl.plot(cb_rt.index, cb_rt.values, "^:", color="#c44e52", label=f"{cb_name} r_t")
+        if "perturbation_active" in cb_df.columns:
+            act_steps = cb_df.loc[cb_df["perturbation_active"].astype(bool), "step_idx"]
+            if not act_steps.empty:
+                ax_tl.axvspan(
+                    float(act_steps.min()),
+                    float(act_steps.max()),
+                    color="#55a868",
+                    alpha=0.14,
+                    label="perturbation_active",
+                )
+        ax_tl.set_title(f"{title_prefix}: Class B Active Window")
+        ax_tl.set_xlabel("Env Step")
+        ax_tl.set_ylabel("Mean Signal Value")
+        ax_tl.legend(fontsize=7.5)
+    else:
+        ax_tl.set_title(f"{title_prefix}: Class B Active Window")
+        ax_tl.text(0.5, 0.5, "No Class B condition", ha="center", va="center")
+
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+

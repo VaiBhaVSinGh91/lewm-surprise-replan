@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.adapters import LeWMAdapter
+from src.distractors import build_distractor
 from src.instrumentation import (
     InstrumentedWorldModelPolicy,
     build_action_scaler,
@@ -112,6 +113,8 @@ def run_logging_eval(
     num_envs: int,
     dtype: str,
     device: str,
+    distractor_name: str | None = None,
+    severity: str = "moderate",
     eval_budget_override: int | None = None,
     goal_offset_override: int | None = None,
     num_samples_override: int | None = None,
@@ -167,6 +170,7 @@ def run_logging_eval(
     if "action_mean" in cfg and "action_std" in cfg:
         process["action"] = build_action_scaler(cfg["action_mean"], cfg["action_std"])
     plan_cfg = PlanConfig(**plan_dict)
+    distractor = build_distractor(distractor_name, severity=severity)
 
     offset = 0
     while offset < len(seeds):
@@ -196,6 +200,7 @@ def run_logging_eval(
             process=process,
             transform={"pixels": img_tf, "goal": img_tf},
             env_name=cfg["env_name"],
+            distractor=distractor,
         )
         world.set_policy(policy)
 
@@ -252,13 +257,17 @@ def run_logging_eval(
     )
 
     task_over = cfg.get("task_overrides", {})
-    cal_seeds = parse_seeds(task_over["cal_seeds"]) if "cal_seeds" in task_over else []
+    cal_raw = task_over.get("cal_seeds") or task_over.get("cal_seeds_ref")
+    cal_seeds = parse_seeds(cal_raw) if cal_raw else []
     test_seeds = parse_seeds(task_over["test_seeds"]) if "test_seeds" in task_over else []
 
     summary = {
         "env_key": env_key,
         "env_name": cfg["env_name"],
         "dtype": dtype,
+        "distractor": distractor_name or "clean",
+        "severity": severity if distractor is not None else "none",
+        "distractor_tag": getattr(distractor, "name", "clean"),
         "eval_goal_mode": goal_mode,
         "goal_offset_steps": goal_offset,
         "eval_budget": eval_budget,
@@ -317,6 +326,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--num-samples", type=int, default=None)
     parser.add_argument("--n-steps", type=int, default=None)
     parser.add_argument("--topk", type=int, default=None)
+    parser.add_argument(
+        "--distractor",
+        default=None,
+        help="Optional Phase 3 distractor ('clean', 'class_a', 'class_b', 'class_a:moderate', etc.).",
+    )
+    parser.add_argument(
+        "--severity",
+        default="moderate",
+        help="Distractor severity ('mild', 'moderate', 'severe').",
+    )
     return parser.parse_args(argv)
 
 
@@ -337,15 +356,22 @@ def main(argv: list[str] | None = None) -> int:
         seeds = parse_seeds(args.seeds)
     elif "seeds" in cfg.get("task_overrides", {}):
         seeds = parse_seeds(cfg["task_overrides"]["seeds"])
+    elif "test_seeds" in cfg.get("task_overrides", {}):
+        seeds = parse_seeds(cfg["task_overrides"]["test_seeds"])
     else:
         n_eval = int(cfg["eval"].get("num_eval", 50))
         base_seed = int(cfg.get("seed", 42))
         seeds = [base_seed + i for i in range(n_eval)]
 
-    output_dir = Path(
-        args.output_dir
-        or (Path(exp_cfg.get("output_dir", "outputs/phase2_h1")) / args.env)
+    dist_slug = (
+        f"{args.distractor.replace(':', '_')}_{args.severity}"
+        if args.distractor and args.distractor != "clean" and ":" not in args.distractor
+        else (args.distractor.replace(":", "_") if args.distractor else None)
     )
+    default_out = Path(exp_cfg.get("output_dir", "outputs/phase2_h1")) / args.env
+    if dist_slug:
+        default_out = default_out / dist_slug
+    output_dir = Path(args.output_dir or default_out)
     if not output_dir.is_absolute():
         output_dir = REPO_ROOT / output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -357,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
         num_envs=num_envs,
         dtype=dtype,
         device=args.device,
+        distractor_name=args.distractor,
+        severity=args.severity,
         eval_budget_override=args.eval_budget,
         goal_offset_override=args.goal_offset_steps,
         num_samples_override=args.num_samples,
@@ -374,6 +402,9 @@ def main(argv: list[str] | None = None) -> int:
             "config": str(cfg_path),
             "env": args.env,
             "env_name": cfg["env_name"],
+            "distractor": summary["distractor"],
+            "severity": summary["severity"],
+            "distractor_tag": summary["distractor_tag"],
             "seeds": seeds,
             "cal_seeds": summary["cal_seeds"],
             "test_seeds": summary["test_seeds"],
