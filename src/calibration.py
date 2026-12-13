@@ -934,3 +934,339 @@ def build_ledger_c_rows(
             )
     return rows
 
+
+def compute_aucsc(
+    cem_calls: list[float] | np.ndarray,
+    sr_pcts: list[float] | np.ndarray,
+    *,
+    budget_min: float | None = None,
+    budget_max: float | None = None,
+) -> float:
+    """Compute trapezoidal Area Under Success-Compute Curve (AUCSC) over normalized N_CEM.
+
+    X-axis ``mean_cem_calls`` is sorted and normalized to ``[0, 1]`` using
+    ``[budget_min, budget_max]`` (or ``[min(x), max(x)]``). Duplicate x values
+    are averaged before integration. Returns AUCSC in ``[0, 100]`` (same units
+    as ``sr_pcts``).
+    """
+    x = np.asarray(cem_calls, dtype=np.float64)
+    y = np.asarray(sr_pcts, dtype=np.float64)
+    mask = np.isfinite(x) & np.isfinite(y)
+    x, y = x[mask], y[mask]
+    if len(x) == 0:
+        return float("nan")
+    if len(x) == 1:
+        return float(y[0])
+
+    # Aggregate duplicate x points by mean SR and sort ascending
+    uniq_x = np.unique(x)
+    uniq_y = np.array([float(np.mean(y[x == xv])) for xv in uniq_x], dtype=np.float64)
+    if len(uniq_x) == 1:
+        return float(uniq_y[0])
+
+    x_lo = float(budget_min) if budget_min is not None else float(uniq_x[0])
+    x_hi = float(budget_max) if budget_max is not None else float(uniq_x[-1])
+    span = max(x_hi - x_lo, 1e-9)
+    x_norm = (uniq_x - x_lo) / span
+    raw_area = float(np.trapezoid(uniq_y, x_norm))
+    norm_span = max(float(x_norm[-1] - x_norm[0]), 1e-9)
+    return float(raw_area / norm_span) if budget_min is None and budget_max is None else raw_area
+
+
+def interpolate_frontier_sr(
+    frontier_points: list[tuple[float, float]] | np.ndarray,
+    target_cem: float,
+) -> float:
+    """Linearly interpolate a Pareto frontier ``[(mean_cem, sr_pct), ...]`` at ``target_cem``."""
+    pts = np.asarray(frontier_points, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[0] == 0 or pts.shape[1] != 2:
+        return float("nan")
+    valid = np.isfinite(pts[:, 0]) & np.isfinite(pts[:, 1])
+    pts = pts[valid]
+    if len(pts) == 0 or not np.isfinite(target_cem):
+        return float("nan")
+
+    order = np.argsort(pts[:, 0])
+    xs = pts[order, 0]
+    ys = pts[order, 1]
+    uniq_x = np.unique(xs)
+    uniq_y = np.array([float(np.mean(ys[xs == xv])) for xv in uniq_x], dtype=np.float64)
+    return float(np.interp(float(target_cem), uniq_x, uniq_y))
+
+
+def paired_bootstrap_delta(
+    ep_succ_a: list[bool] | np.ndarray,
+    ep_succ_b: list[bool] | np.ndarray,
+    *,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Compute paired episode-level bootstrap 95% CI for ``SR(A) - SR(B)`` in pp."""
+    a = np.asarray(ep_succ_a, dtype=np.float64)
+    b = np.asarray(ep_succ_b, dtype=np.float64)
+    if len(a) != len(b):
+        raise ValueError(f"Paired arrays must have equal length, got {len(a)} vs {len(b)}")
+    n = len(a)
+    if n == 0:
+        return {
+            "delta_sr_pp": float("nan"),
+            "ci_low": float("nan"),
+            "ci_high": float("nan"),
+            "p_value": float("nan"),
+            "n_episodes": 0,
+        }
+
+    diff = (a - b) * 100.0
+    delta_obs = float(np.mean(diff))
+    rng = np.random.default_rng(seed)
+    boot_deltas = np.empty(n_boot, dtype=np.float64)
+    for idx in range(n_boot):
+        samp = rng.integers(0, n, size=n)
+        boot_deltas[idx] = float(np.mean(diff[samp]))
+
+    ci_low = float(np.percentile(boot_deltas, 2.5))
+    ci_high = float(np.percentile(boot_deltas, 97.5))
+    # Two-sided bootstrap p-value around 0
+    p_pos = float(np.mean(boot_deltas <= 0.0))
+    p_neg = float(np.mean(boot_deltas >= 0.0))
+    p_val = float(min(1.0, 2.0 * min(p_pos, p_neg)))
+    return {
+        "delta_sr_pp": delta_obs,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "p_value": p_val,
+        "n_episodes": int(n),
+    }
+
+
+def _extract_episode_outcomes_from_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Extract per-episode ``seed, episode_success, cem_calls, pred_passes`` sorted by seed."""
+    work = df if "_ep_uid" in df.columns else df.assign(_ep_uid=_episode_uid_series(df))
+    ep = (
+        work.groupby("_ep_uid", sort=False)
+        .agg(
+            seed=("seed", "first") if "seed" in work.columns else ("episode_idx", "first"),
+            episode_success=("episode_success", "first"),
+            cem_calls=("cem_calls_cum", "max"),
+            pred_passes=("pred_passes_cum", "max"),
+        )
+        .reset_index()
+        .sort_values("seed")
+        .reset_index(drop=True)
+    )
+    return ep
+
+
+def evaluate_h3_regime(
+    regime_name: str,
+    condition_runs: list[dict[str, Any]],
+    *,
+    baseline_strategy: str = "fixed_k",
+    target_budget_ratio: float = 0.5,
+    n_boot: int = 1000,
+    boot_seed: int = 42,
+) -> dict[str, Any]:
+    """Evaluate compute-matched adaptive replanning Pareto frontier for one Phase 4 regime.
+
+    Each entry in ``condition_runs`` expects ``strategy``, ``label``, ``param`` (optional),
+    and ``df`` (step DataFrame) or ``ep_df`` (pre-aggregated episode DataFrame), plus optional
+    ``summary`` dict (for ``eps_per_min``).
+    """
+    points: list[dict[str, Any]] = []
+    ep_tables: dict[str, pd.DataFrame] = {}
+
+    for run in condition_runs:
+        strategy = str(run["strategy"])
+        label = str(run["label"])
+        ep_df = (
+            run["ep_df"].copy()
+            if "ep_df" in run and run["ep_df"] is not None
+            else _extract_episode_outcomes_from_df(run["df"])
+        )
+        ep_tables[label] = ep_df
+        succ_arr = ep_df["episode_success"].astype(bool).to_numpy()
+        cem_arr = ep_df["cem_calls"].to_numpy(dtype=np.float64)
+        pred_arr = ep_df["pred_passes"].to_numpy(dtype=np.float64)
+        summary = run.get("summary") or {}
+
+        points.append(
+            {
+                "regime": regime_name,
+                "strategy": strategy,
+                "label": label,
+                "param": run.get("param"),
+                "n_episodes": int(len(ep_df)),
+                "n_success": int(succ_arr.sum()),
+                "success_rate_pct": float(np.mean(succ_arr) * 100.0) if len(succ_arr) else float("nan"),
+                "mean_cem_calls": float(np.mean(cem_arr)) if len(cem_arr) else float("nan"),
+                "std_cem_calls": float(np.std(cem_arr)) if len(cem_arr) else float("nan"),
+                "mean_pred_passes": float(np.mean(pred_arr)) if len(pred_arr) else float("nan"),
+                "eps_per_min": float(summary.get("eps_per_min", float("nan"))),
+            }
+        )
+
+    # Identify Fixed-K frontier & K=5 / K=1 / Random references
+    fk_points = [p for p in points if p["strategy"] == baseline_strategy]
+    frontier = [(p["mean_cem_calls"], p["success_rate_pct"]) for p in fk_points]
+    all_cems = [p["mean_cem_calls"] for p in points if np.isfinite(p["mean_cem_calls"])]
+    b_min = min(all_cems) if all_cems else 0.0
+    b_max = max(all_cems) if all_cems else 1.0
+
+    fk_sorted = sorted(fk_points, key=lambda p: p["mean_cem_calls"])
+    fk_k5 = fk_sorted[0] if fk_sorted else None
+    fk_k1 = fk_sorted[-1] if fk_sorted else None
+    max_cem_ref = fk_k1["mean_cem_calls"] if fk_k1 is not None else b_max
+    target_cem = float(target_budget_ratio * max_cem_ref)
+
+    random_points = [p for p in points if p["strategy"] == "random"]
+
+    for p in points:
+        p["fixed_k_interp_sr_pct"] = interpolate_frontier_sr(
+            frontier, p["mean_cem_calls"]
+        )
+        p["delta_vs_fixed_k_frontier_pp"] = (
+            float(p["success_rate_pct"] - p["fixed_k_interp_sr_pct"])
+            if np.isfinite(p["fixed_k_interp_sr_pct"])
+            else float("nan")
+        )
+
+        # Paired bootstrap delta vs Fixed-K=5 (min CEM fixed baseline)
+        if fk_k5 is not None and p["label"] in ep_tables and fk_k5["label"] in ep_tables:
+            ep_p = ep_tables[p["label"]]
+            ep_ref = ep_tables[fk_k5["label"]]
+            joined = ep_p.merge(
+                ep_ref, on="seed", suffixes=("_a", "_b")
+            )
+            if not joined.empty:
+                p["delta_vs_k5_boot"] = paired_bootstrap_delta(
+                    joined["episode_success_a"].to_numpy(),
+                    joined["episode_success_b"].to_numpy(),
+                    n_boot=n_boot,
+                    seed=boot_seed,
+                )
+            else:
+                p["delta_vs_k5_boot"] = {}
+        else:
+            p["delta_vs_k5_boot"] = {}
+
+        # Paired bootstrap delta vs closest-budget Random baseline
+        if random_points and p["strategy"] != "random":
+            closest_rand = min(
+                random_points,
+                key=lambda r: abs(r["mean_cem_calls"] - p["mean_cem_calls"]),
+            )
+            ep_p = ep_tables[p["label"]]
+            ep_r = ep_tables[closest_rand["label"]]
+            joined_r = ep_p.merge(ep_r, on="seed", suffixes=("_a", "_b"))
+            if not joined_r.empty:
+                p["matched_random_label"] = closest_rand["label"]
+                p["delta_vs_random_boot"] = paired_bootstrap_delta(
+                    joined_r["episode_success_a"].to_numpy(),
+                    joined_r["episode_success_b"].to_numpy(),
+                    n_boot=n_boot,
+                    seed=boot_seed,
+                )
+            else:
+                p["delta_vs_random_boot"] = {}
+        else:
+            p["delta_vs_random_boot"] = {}
+
+    # Strategy-level AUCSC and 50%-budget operating point
+    strategies_summary: dict[str, Any] = {}
+    by_strat: dict[str, list[dict[str, Any]]] = {}
+    for p in points:
+        by_strat.setdefault(p["strategy"], []).append(p)
+
+    for strat, spts in by_strat.items():
+        spts_sorted = sorted(spts, key=lambda x: x["mean_cem_calls"])
+        aucsc = compute_aucsc(
+            [x["mean_cem_calls"] for x in spts_sorted],
+            [x["success_rate_pct"] for x in spts_sorted],
+            budget_min=b_min,
+            budget_max=b_max,
+        )
+        mid_pt = min(
+            spts_sorted,
+            key=lambda x: abs(x["mean_cem_calls"] - target_cem),
+        )
+        strategies_summary[strat] = {
+            "num_points": len(spts_sorted),
+            "aucsc": aucsc,
+            "budget_50pct_point": mid_pt,
+        }
+
+    return {
+        "regime": regime_name,
+        "target_budget_cem": target_cem,
+        "budget_min_cem": b_min,
+        "budget_max_cem": b_max,
+        "points": points,
+        "strategies": strategies_summary,
+    }
+
+
+def build_ledger_d_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """Flatten all Phase 4 Pareto points across regimes into Ledger D rows."""
+    rows: list[dict[str, Any]] = []
+    for reg_name, reg_res in h3_summary.get("regimes", {}).items():
+        strat_map = reg_res.get("strategies", {})
+        for pt in reg_res.get("points", []):
+            strat = pt["strategy"]
+            aucsc = strat_map.get(strat, {}).get("aucsc", float("nan"))
+            dk5 = pt.get("delta_vs_k5_boot", {})
+            drnd = pt.get("delta_vs_random_boot", {})
+            rows.append(
+                {
+                    "regime": reg_name,
+                    "strategy": strat,
+                    "label": pt["label"],
+                    "param": pt.get("param"),
+                    "n_episodes": pt["n_episodes"],
+                    "success_rate_pct": pt["success_rate_pct"],
+                    "mean_cem_calls": pt["mean_cem_calls"],
+                    "mean_pred_passes": pt["mean_pred_passes"],
+                    "eps_per_min": pt.get("eps_per_min", float("nan")),
+                    "aucsc": aucsc,
+                    "fixed_k_interp_sr_pct": pt.get("fixed_k_interp_sr_pct", float("nan")),
+                    "delta_vs_fixed_k_frontier_pp": pt.get("delta_vs_fixed_k_frontier_pp", float("nan")),
+                    "delta_vs_k5_pp": dk5.get("delta_sr_pp", float("nan")),
+                    "delta_vs_k5_ci_low": dk5.get("ci_low", float("nan")),
+                    "delta_vs_k5_ci_high": dk5.get("ci_high", float("nan")),
+                    "delta_vs_random_pp": drnd.get("delta_sr_pp", float("nan")),
+                    "delta_vs_random_ci_low": drnd.get("ci_low", float("nan")),
+                    "delta_vs_random_ci_high": drnd.get("ci_high", float("nan")),
+                }
+            )
+    return rows
+
+
+def build_table2_h3_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract 50%-budget operating point per (regime, strategy) for Table 2."""
+    rows: list[dict[str, Any]] = []
+    for reg_name, reg_res in h3_summary.get("regimes", {}).items():
+        for strat, sinfo in reg_res.get("strategies", {}).items():
+            pt = sinfo.get("budget_50pct_point", {})
+            dk5 = pt.get("delta_vs_k5_boot", {})
+            drnd = pt.get("delta_vs_random_boot", {})
+            rows.append(
+                {
+                    "regime": reg_name,
+                    "strategy": strat,
+                    "op_label": pt.get("label", strat),
+                    "n_episodes": pt.get("n_episodes", 0),
+                    "success_rate_pct": pt.get("success_rate_pct", float("nan")),
+                    "mean_cem_calls": pt.get("mean_cem_calls", float("nan")),
+                    "mean_pred_passes": pt.get("mean_pred_passes", float("nan")),
+                    "aucsc": sinfo.get("aucsc", float("nan")),
+                    "delta_vs_fixed_k_frontier_pp": pt.get("delta_vs_fixed_k_frontier_pp", float("nan")),
+                    "delta_vs_k5_pp": dk5.get("delta_sr_pp", float("nan")),
+                    "delta_vs_k5_ci_low": dk5.get("ci_low", float("nan")),
+                    "delta_vs_k5_ci_high": dk5.get("ci_high", float("nan")),
+                    "delta_vs_random_pp": drnd.get("delta_sr_pp", float("nan")),
+                    "delta_vs_random_ci_low": drnd.get("ci_low", float("nan")),
+                    "delta_vs_random_ci_high": drnd.get("ci_high", float("nan")),
+                }
+            )
+    return rows
+
+

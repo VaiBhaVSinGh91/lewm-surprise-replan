@@ -438,3 +438,150 @@ def plot_figure3_h2(
     plt.close(fig)
     return out
 
+
+def format_table2_h3_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Table 2 H3 (50%-budget operating point) rows as Markdown."""
+    header = (
+        "| Regime | Strategy | Operating Point | SR (%) | Mean N_CEM | AUCSC | ΔSR vs Fixed-K Frontier | ΔSR vs K=5 (95% CI) | ΔSR vs Random (95% CI) |\n"
+        "|---|---|---|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        dk5 = (
+            f"{_fmt_num(r['delta_vs_k5_pp'], 1)} "
+            f"[{_fmt_num(r['delta_vs_k5_ci_low'], 1)}, {_fmt_num(r['delta_vs_k5_ci_high'], 1)}]"
+        )
+        drnd = (
+            f"{_fmt_num(r['delta_vs_random_pp'], 1)} "
+            f"[{_fmt_num(r['delta_vs_random_ci_low'], 1)}, {_fmt_num(r['delta_vs_random_ci_high'], 1)}]"
+        )
+        lines.append(
+            f"| {r['regime']} | `{r['strategy']}` | `{r['op_label']}` | "
+            f"{_fmt_num(r['success_rate_pct'], 1)} | {_fmt_num(r['mean_cem_calls'], 2)} | "
+            f"{_fmt_num(r['aucsc'], 1)} | {_fmt_num(r['delta_vs_fixed_k_frontier_pp'], 1)} | "
+            f"{dk5} | {drnd} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def format_ledger_d_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Ledger D (all Phase 4 sweep points) as Markdown."""
+    header = (
+        "| Regime | Strategy | Label | N | SR (%) | Mean N_CEM | Pred Passes | AUCSC | ΔSR vs Frontier | ΔSR vs K=5 |\n"
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        lines.append(
+            f"| {r['regime']} | `{r['strategy']}` | `{r['label']}` | "
+            f"{int(r['n_episodes'])} | {_fmt_num(r['success_rate_pct'], 1)} | "
+            f"{_fmt_num(r['mean_cem_calls'], 2)} | {_fmt_num(r['mean_pred_passes'], 0)} | "
+            f"{_fmt_num(r['aucsc'], 1)} | {_fmt_num(r['delta_vs_fixed_k_frontier_pp'], 1)} | "
+            f"{_fmt_num(r['delta_vs_k5_pp'], 1)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def plot_figure4_h3(
+    h3_summary: dict[str, Any],
+    timeline_dfs: dict[str, pd.DataFrame],
+    out_path: str | Path,
+    *,
+    title_prefix: str = "H3 Compute-Matched Adaptive Replanning (Push-T)",
+) -> Path:
+    """Render Figure 4: 3-panel Pareto curves (Regimes 1/2/3) + trigger-firing timeline."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(2, 2, figsize=(13.5, 9.5), dpi=160)
+    regime_axes = [axes[0, 0], axes[0, 1], axes[1, 0]]
+    ax_tl = axes[1, 1]
+
+    regimes = h3_summary.get("regimes", {})
+    regime_order = list(regimes.keys())[:3]
+    strat_styles = {
+        "fixed_k": ("#4c72b0", "o-", "Fixed-K"),
+        "random": ("#8c8c8c", "s--", "Random"),
+        "planner_cost": ("#dd8452", "^:", "Planner-Cost"),
+        "fixed_surprise": ("#55a868", "D-.", "Fixed-Surprise"),
+        "adarep": ("#c44e52", "*-", "AdaReP"),
+    }
+
+    for ax, reg_key in zip(regime_axes, regime_order):
+        reg_res = regimes[reg_key]
+        pts = reg_res.get("points", [])
+        by_strat: dict[str, list[dict[str, Any]]] = {}
+        for p in pts:
+            by_strat.setdefault(p["strategy"], []).append(p)
+
+        for strat, spts in by_strat.items():
+            spts_sorted = sorted(spts, key=lambda x: x["mean_cem_calls"])
+            xs = [p["mean_cem_calls"] for p in spts_sorted]
+            ys = [p["success_rate_pct"] for p in spts_sorted]
+            col, fmt, nice_name = strat_styles.get(
+                strat, ("#333333", "o-", strat)
+            )
+            auc = reg_res.get("strategies", {}).get(strat, {}).get("aucsc", float("nan"))
+            lbl = f"{nice_name} (AUCSC={auc:.1f})" if np.isfinite(auc) else nice_name
+            ax.plot(xs, ys, fmt, color=col, lw=1.8, ms=6, label=lbl)
+
+        ax.set_title(f"{reg_key.replace('_', ' ').title()}: SR vs Mean N_CEM")
+        ax.set_xlabel("Mean CEM Calls / Episode")
+        ax.set_ylabel("Success Rate (%)")
+        ax.set_ylim(-2, 102)
+        ax.grid(alpha=0.25)
+        ax.legend(fontsize=7.5, loc="best")
+
+    for ax in regime_axes[len(regime_order) :]:
+        ax.axis("off")
+
+    # Panel 4: Annotated trigger-firing probability / s_1step timeline in Class C vs Class D
+    if timeline_dfs:
+        for idx, (label, df) in enumerate(timeline_dfs.items()):
+            if df.empty:
+                continue
+            grp = (
+                df.groupby("step_idx")
+                .agg(
+                    replan_rate=("replanned", "mean"),
+                    mean_s1=("s_1step", "mean"),
+                )
+                .reset_index()
+            )
+            col = "#c44e52" if idx == 0 else "#55a868"
+            ax_tl.plot(
+                grp["step_idx"],
+                grp["replan_rate"],
+                "o-" if idx == 0 else "s--",
+                color=col,
+                lw=1.6,
+                ms=3.5,
+                label=f"{label} replan rate",
+            )
+            if "perturbation_active" in df.columns:
+                act_steps = df.loc[df["perturbation_active"].astype(bool), "step_idx"]
+                if not act_steps.empty and idx == 0:
+                    ax_tl.axvspan(
+                        float(act_steps.min()),
+                        float(act_steps.max()),
+                        color="#dd8452",
+                        alpha=0.14,
+                        label="perturbation_active",
+                    )
+        ax_tl.set_title("Trigger Firing Rate Around Physical Shock / Distractor")
+        ax_tl.set_xlabel("Env Step")
+        ax_tl.set_ylabel("Fraction Replanning")
+        ax_tl.set_ylim(-0.05, 1.05)
+        ax_tl.grid(alpha=0.25)
+        ax_tl.legend(fontsize=7.5)
+    else:
+        ax_tl.set_title("Trigger Firing Timeline")
+        ax_tl.text(0.5, 0.5, "No timeline data", ha="center", va="center")
+
+    fig.suptitle(title_prefix, fontsize=12.5, y=1.01)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+

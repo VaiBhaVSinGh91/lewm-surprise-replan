@@ -23,17 +23,23 @@ from src.calibration import (
     PRIMARY_H1_SIGNALS,
     audit_qualitative_cases,
     build_ledger_c_rows,
+    build_ledger_d_rows,
+    build_table2_h3_rows,
     evaluate_all_signals_h1,
     evaluate_h2_suite,
+    evaluate_h3_regime,
     split_cal_test_by_seeds,
 )
 from src.plotting import (
     build_table1_rows,
     format_ledger_c_markdown,
+    format_ledger_d_markdown,
     format_table1_markdown,
+    format_table2_h3_markdown,
     plot_figure1_h1,
     plot_figure2_h2,
     plot_figure3_h2,
+    plot_figure4_h3,
 )
 
 
@@ -266,15 +272,147 @@ def run_h2_mode(args: argparse.Namespace) -> int:
     return 0
 
 
+def _infer_strategy_and_param(
+    cond_dir: Path, meta: dict[str, Any] | None
+) -> tuple[str, Any]:
+    if meta:
+        strat = meta.get("strategy") or meta.get("trigger")
+        param = meta.get("trigger_param", meta.get("param"))
+        if strat:
+            return str(strat), param
+    name = cond_dir.name
+    for prefix in ("fixed_k", "random", "planner_cost", "fixed_surprise", "adarep"):
+        if name.startswith(prefix):
+            suffix = name[len(prefix) :].lstrip("_")
+            return prefix, (suffix or None)
+    return name, None
+
+
+def run_h3_mode(args: argparse.Namespace) -> int:
+    raw_phase4 = Path(args.phase4_dir or args.parquet or "outputs/phase4_h3/pusht")
+    if not raw_phase4.exists() and not raw_phase4.is_absolute() and (REPO_ROOT / raw_phase4).exists():
+        phase4_root = REPO_ROOT / raw_phase4
+    else:
+        phase4_root = raw_phase4
+    if not phase4_root.exists():
+        raise FileNotFoundError(f"Phase 4 directory not found: {phase4_root}")
+
+    if args.output_dir:
+        raw_out = Path(args.output_dir)
+        output_dir = raw_out if (raw_out.is_absolute() or raw_phase4.exists()) else (REPO_ROOT / raw_out)
+    else:
+        output_dir = phase4_root / "h3_analysis"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    env_label = args.env_label or phase4_root.name or "pusht"
+    fig_slug = env_label.replace("/", "_").replace(":", "_")
+
+    regimes_out: dict[str, Any] = {}
+    timeline_dfs: dict[str, pd.DataFrame] = {}
+
+    for reg_dir in sorted(phase4_root.iterdir()):
+        if not reg_dir.is_dir() or reg_dir.name in ("h3_analysis", "shards"):
+            continue
+        cond_runs: list[dict[str, Any]] = []
+        for cond_dir in sorted(reg_dir.iterdir()):
+            pq_file = cond_dir / "steps.parquet"
+            if not (cond_dir.is_dir() and pq_file.exists()):
+                continue
+            df = pd.read_parquet(pq_file)
+            if df.empty:
+                continue
+            sum_file = cond_dir / "eval_summary.json"
+            meta_file = cond_dir / "run_meta.json"
+            summary = (
+                json.loads(sum_file.read_text(encoding="utf-8"))
+                if sum_file.exists()
+                else {}
+            )
+            meta = (
+                json.loads(meta_file.read_text(encoding="utf-8"))
+                if meta_file.exists()
+                else {}
+            )
+            strat, param = _infer_strategy_and_param(cond_dir, summary or meta)
+            cond_runs.append(
+                {
+                    "strategy": strat,
+                    "label": cond_dir.name,
+                    "param": param,
+                    "df": df,
+                    "summary": summary,
+                }
+            )
+            if strat in ("adarep", "fixed_surprise") and (
+                "class_c" in reg_dir.name or "class_d" in reg_dir.name or "regime_2" in reg_dir.name or "regime_3" in reg_dir.name
+            ):
+                tl_key = f"{reg_dir.name}/{cond_dir.name}"
+                if len(timeline_dfs) < 2:
+                    timeline_dfs[tl_key] = df
+
+        if cond_runs:
+            regimes_out[reg_dir.name] = evaluate_h3_regime(
+                reg_dir.name,
+                cond_runs,
+                target_budget_ratio=float(args.target_budget_ratio),
+                n_boot=args.n_boot,
+                boot_seed=args.boot_seed,
+            )
+
+    if not regimes_out:
+        raise ValueError(
+            f"No regime/condition Parquet runs found under {phase4_root}"
+        )
+
+    h3_summary = {
+        "mode": "h3",
+        "phase4_dir": str(phase4_root),
+        "env_label": env_label,
+        "n_boot": int(args.n_boot),
+        "target_budget_ratio": float(args.target_budget_ratio),
+        "regimes": regimes_out,
+    }
+    t2_rows = build_table2_h3_rows(h3_summary)
+    ld_rows = build_ledger_d_rows(h3_summary)
+
+    t2_csv = output_dir / "table2_h3.csv"
+    t2_md = output_dir / "table2_h3.md"
+    ld_csv = output_dir / "ledger_d.csv"
+    ld_md = output_dir / "ledger_d.md"
+    json_path = output_dir / "h3_summary.json"
+    fig4_path = plot_figure4_h3(
+        h3_summary,
+        timeline_dfs,
+        output_dir / f"figure4_pareto_{fig_slug}.png",
+        title_prefix=f"H3 Compute-Matched Adaptive Replanning ({env_label})",
+    )
+
+    pd.DataFrame(t2_rows).to_csv(t2_csv, index=False)
+    pd.DataFrame(ld_rows).to_csv(ld_csv, index=False)
+    t2_md_text = format_table2_h3_markdown(t2_rows)
+    ld_md_text = format_ledger_d_markdown(ld_rows)
+    t2_md.write_text(t2_md_text, encoding="utf-8")
+    ld_md.write_text(ld_md_text, encoding="utf-8")
+    h3_summary["figure4_path"] = str(fig4_path)
+    json_path.write_text(json.dumps(h3_summary, indent=2), encoding="utf-8")
+
+    print(
+        f"[analyze_results:h3] Wrote {json_path}, {t2_csv}, {t2_md}, "
+        f"{ld_csv}, {ld_md}, {fig4_path}"
+    )
+    print(t2_md_text, flush=True)
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Analyze Phase 2 H1 / Phase 3 H2 Parquet telemetry."
+        description="Analyze Phase 2 H1 / Phase 3 H2 / Phase 4 H3 Parquet telemetry."
     )
     parser.add_argument(
         "--mode",
-        choices=["h1", "h2"],
+        choices=["h1", "h2", "h3"],
         default="h1",
-        help="Analysis mode: h1 (Phase 2 Table 1/Fig 1) or h2 (Phase 3 Ledger C/Fig 2-3).",
+        help="Analysis mode: h1 (Table 1/Fig 1), h2 (Ledger C/Fig 2-3), or h3 (Table 2/Ledger D/Fig 4).",
     )
     parser.add_argument(
         "--parquet",
@@ -309,6 +447,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Directory containing <condition>/steps.parquet subdirectories for h2.",
     )
+    parser.add_argument(
+        "--phase4-dir",
+        default=None,
+        help="Directory containing <regime>/<condition>/steps.parquet subdirectories for h3.",
+    )
+    parser.add_argument(
+        "--target-budget-ratio",
+        type=float,
+        default=0.5,
+        help="Target budget fraction of max Fixed-K CEM calls for Table 2 operating point.",
+    )
     parser.add_argument("--env-label", default=None, help="Optional environment label override.")
     parser.add_argument("--output-dir", default=None, help="Output directory for analysis artifacts.")
     parser.add_argument("--n-boot", type=int, default=1000, help="Paired bootstrap replicates.")
@@ -322,6 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.mode == "h2":
         return run_h2_mode(args)
+    if args.mode == "h3":
+        return run_h3_mode(args)
     if not args.parquet:
         raise ValueError("--parquet is required when --mode h1.")
     pq_path = _resolve_parquet_path(args.parquet)
