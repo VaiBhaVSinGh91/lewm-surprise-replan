@@ -349,6 +349,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         env_name: str | None = None,
         episode_seeds: Sequence[int] | None = None,
         episode_id_offset: int = 0,
+        distractor: Any | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -359,6 +360,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             **kwargs,
         )
         self.adapter = adapter
+        self.distractor = distractor
         self._env_name: str | None = env_name
         self._default_episode_seeds: list[int] | None = (
             [int(s) for s in episode_seeds]
@@ -366,6 +368,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             else None
         )
         self._default_episode_id_offset: int = int(episode_id_offset)
+        self._perturbation_active_override: np.ndarray | None = None
 
         self.cached_actions: list[deque[torch.Tensor]] | None = None
         self.cached_z_hat: torch.Tensor | None = None
@@ -459,8 +462,25 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._prev_z = [None for _ in range(n_envs)]
         self._cached_goal_emb = [None for _ in range(n_envs)]
         self._prev_goal_cost = np.full(n_envs, float('nan'), dtype=np.float64)
+        self._perturbation_active_override = None
         if clear_records:
             self._records = []
+
+    def set_perturbation_active(
+        self, active: Sequence[bool] | np.ndarray | bool | None
+    ) -> None:
+        """Explicitly set per-env ``perturbation_active`` flags for external callers."""
+        if active is None:
+            self._perturbation_active_override = None
+            return
+        n_envs = getattr(self.env, 'num_envs', 1)
+        if isinstance(active, (bool, np.bool_)):
+            self._perturbation_active_override = np.full(
+                n_envs, bool(active), dtype=bool
+            )
+        else:
+            arr = np.asarray(active, dtype=bool).reshape(n_envs)
+            self._perturbation_active_override = arr.copy()
 
     def _reset_env_slot(self, env_idx: int) -> None:
         """Reset a single env slot upon auto-reset (``_needs_flush``)."""
@@ -601,19 +621,39 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         assert hasattr(self, 'env') and self.env is not None, (
             'Environment not set for the policy'
         )
+        n_envs = self.env.num_envs
+        needs_flush_raw = info_dict.get('_needs_flush')
+        if needs_flush_raw is not None:
+            for i in range(n_envs):
+                if needs_flush_raw[i]:
+                    self._reset_env_slot(i)
+
         raw_reward = info_dict.get('reward')
         raw_terminated = info_dict.get('terminated')
         raw_truncated = info_dict.get('truncated')
-        raw_perturb = info_dict.get('perturbation_active')
 
-        prepared = self._prepare_info(info_dict)
-        n_envs = self.env.num_envs
+        if self.distractor is not None:
+            from src.distractors import apply_distractor_to_infos
 
-        needs_flush = prepared.pop('_needs_flush', None)
-        if needs_flush is not None:
-            for i in range(n_envs):
-                if needs_flush[i]:
-                    self._reset_env_slot(i)
+            work_info = dict(info_dict)
+            perturb_arr = apply_distractor_to_infos(
+                work_info,
+                self.distractor,
+                episode_seeds=self._episode_seeds,
+                step_indices=self._env_step_idx,
+            )
+        else:
+            work_info = info_dict
+            raw_perturb = info_dict.get('perturbation_active')
+            if self._perturbation_active_override is not None:
+                perturb_arr = self._perturbation_active_override.copy()
+            elif raw_perturb is not None:
+                perturb_arr = np.asarray(raw_perturb, dtype=bool).reshape(n_envs)
+            else:
+                perturb_arr = np.zeros(n_envs, dtype=bool)
+
+        prepared = self._prepare_info(work_info)
+        prepared.pop('_needs_flush', None)
 
         term_arr = (
             np.asarray(raw_terminated, dtype=bool).reshape(n_envs)
@@ -629,11 +669,6 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             np.asarray(raw_reward, dtype=np.float64).reshape(n_envs)
             if raw_reward is not None
             else np.full(n_envs, float('nan'), dtype=np.float64)
-        )
-        perturb_arr = (
-            np.asarray(raw_perturb, dtype=bool).reshape(n_envs)
-            if raw_perturb is not None
-            else np.zeros(n_envs, dtype=bool)
         )
 
         # Latch inactive status for terminated/truncated envs so zero CEM calls run.

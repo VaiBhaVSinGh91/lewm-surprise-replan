@@ -1,0 +1,68 @@
+experiment: phase3_h2
+dtype: float16
+num_envs: 4
+replan_mode: fixed_k
+output_dir: outputs/phase3_h2
+
+plan_config:
+  horizon: 5
+  receding_horizon: 5
+  history_len: 1
+  action_block: 5
+  warm_start: true
+
+solver:
+  batch_size: 1
+  num_samples: 300
+  var_scale: 1.0
+  n_steps: 30
+  topk: 30
+
+eval:
+  eval_budget: 50
+  max_episode_steps: 100
+  img_size: 224
+
+tasks:
+  pusht:
+    test_seeds: "100-199"
+    cal_seeds_ref: "0-99"
+    eval_budget: 50
+    goal_offset_steps: 25
+    eval_goal_mode: online_pusht_near_block
+    conditions:
+      - name: "class_a:mild"
+        distractor: class_a
+        severity: mild
+      - name: "class_a:moderate"
+        distractor: class_a
+        severity: moderate
+      - name: "class_a:severe"
+        distractor: class_a
+        severity: severe
+      - name: "class_b:mild"
+        distractor: class_b
+        severity: mild
+      - name: "class_b:moderate"
+        distractor: class_b
+        severity: moderate
+      - name: "class_b:severe"
+        distractor: class_b
+        severity: severe
+
+  reacher:
+    test_seeds: "75-149"
+    cal_seeds_ref: "0-74"
+    eval_budget: 50
+    goal_offset_steps: 10
+    eval_goal_mode: online_rollout
+    conditions:
+      - name: "class_a:moderate"
+        distractor: class_a
+        severity: moderate
+      - name: "class_a:severe"
+        distractor: class_a
+        severity: severe
+      - name: "class_b:moderate"
+        distractor: class_b
+        severity: moderate
