@@ -441,8 +441,11 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
             for buf in self._action_buffer:
                 buf.clear()
         self.cached_actions = self._action_buffer
+        latent_shape = getattr(
+            self.adapter, 'latent_shape', (int(self.adapter.embed_dim),)
+        )
         self.cached_z_hat = torch.full(
-            (n_envs, self.cfg.horizon, self.adapter.embed_dim),
+            (n_envs, self.cfg.horizon, *latent_shape),
             float('nan'),
             dtype=torch.float32,
         )
@@ -470,6 +473,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._prev_goal_cost = np.full(n_envs, float('nan'), dtype=np.float64)
         self._last_delta_goal_cost = np.full(n_envs, float('nan'), dtype=np.float64)
         self._perturbation_active_override = None
+        clear_fn = getattr(self.adapter, 'clear_rollout_caches', None)
+        if callable(clear_fn):
+            clear_fn()
         if self.trigger is not None:
             self.trigger.reset(n_envs, episode_seeds=seeds_arr)
         if clear_records:
@@ -520,6 +526,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         self._cached_goal_emb[env_idx] = None
         self._prev_goal_cost[env_idx] = float('nan')
         self._last_delta_goal_cost[env_idx] = float('nan')
+        clear_fn = getattr(self.adapter, 'clear_rollout_caches', None)
+        if callable(clear_fn):
+            clear_fn()
         if self.trigger is not None:
             ep_seed = (
                 int(self._episode_seeds[env_idx])
@@ -705,9 +714,15 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         # 1. Encode active observations (and cache goal embeddings) once.
         act_tensor = torch.as_tensor(active_indices, dtype=torch.long)
         pixels_act = prepared['pixels'][act_tensor]  # (N_act, T, C, H, W)
-        z_act = self.adapter.encode(pixels_act)[:, -1, :].cpu()  # (N_act, D)
-        z_norms = torch.linalg.vector_norm(z_act, ord=2, dim=-1)
-        r_t_vals = compute_sigreg_shell_drift(z_act)
+        z_act = self.adapter.encode(pixels_act)[:, -1, :].cpu()
+        z_act_flat = z_act.reshape(z_act.shape[0], -1)
+        z_norms = torch.linalg.vector_norm(z_act_flat.float(), ord=2, dim=-1)
+        if getattr(self.adapter, 'has_sigreg', True):
+            r_t_vals = compute_sigreg_shell_drift(z_act_flat)
+        else:
+            r_t_vals = torch.full(
+                (len(active_indices),), float('nan'), dtype=torch.float32
+            )
 
         if 'goal' in prepared:
             need_goal_idx = [
@@ -736,7 +751,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
 
             g_emb = self._cached_goal_emb[env_i]
             z_to_goal_by_env[env_i] = (
-                float(compute_z_to_goal_dist(z_now, g_emb).item())
+                float(self.adapter.latent_distance(z_now, g_emb).item())
                 if g_emb is not None
                 else float('nan')
             )
@@ -746,7 +761,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 z_step_delta_by_env[env_i] = float('nan')
             else:
                 z_step_delta_by_env[env_i] = float(
-                    compute_z_step_delta(z_now, self._prev_z[env_i]).item()
+                    self.adapter.latent_distance(
+                        z_now, self._prev_z[env_i]
+                    ).item()
                 )
             self._prev_z[env_i] = z_now
 
@@ -785,10 +802,10 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 self.pred_passes_cum[env_i] += 1
 
                 s_1step_by_env[env_i] = float(
-                    compute_s_1step(z_now_i, z_hat_1step).item()
+                    self.adapter.latent_distance(z_now_i, z_hat_1step).item()
                 )
                 s_cos_by_env[env_i] = float(
-                    compute_s_cos(z_now_i, z_hat_1step).item()
+                    self.adapter.cosine_distance(z_now_i, z_hat_1step).item()
                 )
 
                 z_hat_to_goal_dist_i = float('nan')
@@ -797,12 +814,14 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                     z_hat_plan_i = self.cached_z_hat[env_i, plan_off]
                     if not torch.isnan(z_hat_plan_i).any():
                         s_plan_by_env[env_i] = float(
-                            compute_s_plan_raw(z_now_i, z_hat_plan_i).item()
+                            self.adapter.latent_distance(
+                                z_now_i, z_hat_plan_i
+                            ).item()
                         )
                         g_emb = self._cached_goal_emb[env_i]
                         if g_emb is not None:
                             z_hat_to_goal_dist_i = float(
-                                compute_z_to_goal_dist(
+                                self.adapter.latent_distance(
                                     z_hat_plan_i, g_emb
                                 ).item()
                             )
@@ -811,7 +830,11 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
 
                 z_prev_macro = self._last_z_macro[env_i]
                 z_macro_delta = (
-                    float(compute_z_step_delta(z_now_i, z_prev_macro).item())
+                    float(
+                        self.adapter.latent_distance(
+                            z_now_i, z_prev_macro
+                        ).item()
+                    )
                     if z_prev_macro is not None
                     else z_step_delta_by_env[env_i]
                 )

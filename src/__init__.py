@@ -1,6 +1,14 @@
-"""Phase 1-4 core modules for LeWM surprise-adaptive replanning."""
+"""Phase 1-6 core modules for LeWM and DINO-WM surprise-adaptive replanning."""
 
-from src.adapters import LeWMAdapter, WorldModelAdapter, resolve_dtype
+from src.adapters import (
+    DINOWMAdapter,
+    LeWMAdapter,
+    WorldModelAdapter,
+    ensure_dinowm_noprop_checkpoint,
+    load_world_model_adapter,
+    patch_prejepa_unpickle,
+    resolve_dtype,
+)
 from src.distractors import (
     CLASS_A_HUE_DEGREES,
     CLASS_B_PATCH_FRACS,
@@ -59,8 +67,12 @@ from src.triggers import (
 )
 
 __all__ = [
+    'DINOWMAdapter',
     'LeWMAdapter',
     'WorldModelAdapter',
+    'ensure_dinowm_noprop_checkpoint',
+    'load_world_model_adapter',
+    'patch_prejepa_unpickle',
     'resolve_dtype',
     'CLASS_A_HUE_DEGREES',
     'CLASS_B_PATCH_FRACS',

@@ -1,0 +1,55 @@
+experiment: phase6_dinowm
+model: dinowm_noprop
+dtype: float16
+num_envs: 4
+replan_mode: fixed_k
+output_dir: outputs/phase6_dinowm
+
+plan_config:
+  horizon: 5
+  receding_horizon: 5
+  history_len: 1
+  action_block: 5
+  warm_start: true
+
+solver:
+  batch_size: 1
+  num_samples: 300
+  var_scale: 1.0
+  n_steps: 30
+  topk: 30
+
+eval:
+  eval_budget: 50
+  max_episode_steps: 100
+  img_size: 196
+  world_image_shape: [224, 224]
+
+tasks:
+  pusht:
+    env_name: swm/PushT-v1
+    checkpoint: pusht/dinowm_noprop
+    hf_mirror_repo: robominh/lewm
+    cal_seeds: "0-49"
+    test_seeds: "100-149"
+    eval_budget: 50
+    goal_offset_steps: 25
+    eval_goal_mode: online_pusht_near_block
+    img_size: 196
+    world_image_shape: [224, 224]
+    conditions:
+      - name: "clean"
+        distractor: null
+        severity: moderate
+      - name: "class_a:moderate"
+        distractor: class_a
+        severity: moderate
+      - name: "class_a:severe"
+        distractor: class_a
+        severity: severe
+      - name: "class_b:moderate"
+        distractor: class_b
+        severity: moderate
+      - name: "class_b:severe"
+        distractor: class_b
+        severity: severe
