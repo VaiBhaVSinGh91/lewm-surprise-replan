@@ -585,3 +585,164 @@ def plot_figure4_h3(
     return out
 
 
+def format_phase5_h2_fixes_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Phase 5 offline H2 fix re-scoring comparison into a Markdown table."""
+    header = (
+        "| Condition | Fix | Kind | N | SR (%) | AUROC | TPR | Precision | Benign-OOD FPR | TWA |\n"
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        lines.append(
+            f"| {r['condition']} | `{r['fix']}` | {r['kind']} | "
+            f"{int(r['n_episodes'])} | {_fmt_num(r['sr_pct'], 1)} | "
+            f"{_fmt_num(r['auroc'], 3)} | {_fmt_num(r['tpr'], 3)} | "
+            f"{_fmt_num(r['precision'], 3)} | {_fmt_num(r['benign_ood_fpr'], 3)} | "
+            f"{_fmt_num(r['twa'], 3)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def format_phase5_live_fixes_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Phase 5 live distractor-fix comparison vs Phase 4 baselines into Markdown."""
+    header = (
+        "| Regime | Condition | Strategy | N | SR (%) | Mean N_CEM | Pred Passes | "
+        "ΔSR vs K=5 | ΔSR vs FS | ΔN_CEM vs FS | ΔSR vs AdaReP |\n"
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        lines.append(
+            f"| {r['regime']} | `{r['label']}` | `{r['strategy']}` | "
+            f"{int(r['n_episodes'])} | {_fmt_num(r['success_rate_pct'], 1)} | "
+            f"{_fmt_num(r['mean_cem_calls'], 2)} | {_fmt_num(r['mean_pred_passes'], 0)} | "
+            f"{_fmt_num(r['delta_sr_vs_k5_pp'], 1)} | {_fmt_num(r['delta_sr_vs_fs_pp'], 1)} | "
+            f"{_fmt_num(r['delta_cem_vs_fs'], 2)} | {_fmt_num(r['delta_sr_vs_adarep_pp'], 1)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def plot_figure5_fixes(
+    h2_fixes_res: dict[str, Any],
+    live_fixes_res: dict[str, Any] | None,
+    out_path: str | Path,
+    *,
+    title_prefix: str = "Phase 5: Zero-Retraining Inference Fixes (Push-T)",
+) -> Path:
+    """Render Figure 5: offline benign-OOD FPR / AUROC fixes + optional live H3 comparison."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    rows = h2_fixes_res.get("rows", [])
+    live_rows = (live_fixes_res or {}).get("rows", [])
+    has_live = len(live_rows) > 0
+
+    ncols = 3 if has_live else 2
+    fig, axes = plt.subplots(1, ncols, figsize=(6.2 * ncols, 5.2), dpi=160)
+    if ncols == 2:
+        ax_fpr, ax_auc = axes
+        ax_live = None
+    else:
+        ax_fpr, ax_auc, ax_live = axes
+
+    fix_order = [
+        "s_1step",
+        "s_plan_norm",
+        "s_cos",
+        "s_med_sub_w3",
+        "s_med_sub_w5",
+        "and_s1_elite_std",
+        "and_s1_goal_cost",
+        "and_splan_elite_std",
+        "and_s1_progress_stall",
+    ]
+    present_fixes = [f for f in fix_order if any(r["fix"] == f for r in rows)]
+    df_rows = pd.DataFrame(rows) if rows else pd.DataFrame()
+
+    # Panel A: Benign-OOD FPR across class_b conditions
+    if not df_rows.empty and present_fixes:
+        b_conds = [c for c in sorted(df_rows["condition"].unique()) if "class_b" in c]
+        if not b_conds:
+            b_conds = [c for c in sorted(df_rows["condition"].unique()) if c != "clean"]
+        x = np.arange(len(present_fixes))
+        width = 0.78 / max(len(b_conds), 1)
+        colors = ["#4c72b0", "#dd8452", "#c44e52", "#8172b3"]
+        for i, cond in enumerate(b_conds[:4]):
+            vals = []
+            for f in present_fixes:
+                sub = df_rows[(df_rows["condition"] == cond) & (df_rows["fix"] == f)]
+                vals.append(float(sub["benign_ood_fpr"].iloc[0]) if not sub.empty and np.isfinite(sub["benign_ood_fpr"].iloc[0]) else 0.0)
+            ax_fpr.bar(x + (i - (len(b_conds[:4]) - 1) / 2) * width, vals, width=width, color=colors[i % len(colors)], label=cond)
+        ax_fpr.axhline(0.05, color="#333333", ls="--", lw=1.0, label="alpha=0.05")
+        ax_fpr.set_xticks(x)
+        ax_fpr.set_xticklabels(present_fixes, rotation=32, ha="right", fontsize=8)
+        ax_fpr.set_ylim(0, 1.05)
+        ax_fpr.set_ylabel("Benign-OOD FPR")
+        ax_fpr.set_title("Benign-OOD False-Alarm Suppression (Class B)")
+        ax_fpr.grid(axis="y", alpha=0.25)
+        ax_fpr.legend(fontsize=7.5)
+
+        # Panel B: Mean Failure AUROC across distracted conditions
+        dist_conds = [c for c in sorted(df_rows["condition"].unique()) if c != "clean"]
+        a_conds = [c for c in dist_conds if "class_a" in c] or dist_conds
+        au_a = [
+            float(np.nanmean(df_rows[(df_rows["condition"].isin(a_conds)) & (df_rows["fix"] == f)]["auroc"]))
+            for f in present_fixes
+        ]
+        au_b = [
+            float(np.nanmean(df_rows[(df_rows["condition"].isin(b_conds)) & (df_rows["fix"] == f)]["auroc"]))
+            for f in present_fixes
+        ]
+        ax_auc.bar(x - 0.18, np.nan_to_num(au_a, nan=0.0), width=0.35, color="#55a868", label="Class A mean AUROC")
+        ax_auc.bar(x + 0.18, np.nan_to_num(au_b, nan=0.0), width=0.35, color="#8172b3", label="Class B mean AUROC")
+        ax_auc.axhline(0.5, color="#888888", ls=":", lw=1.0)
+        ax_auc.set_xticks(x)
+        ax_auc.set_xticklabels(present_fixes, rotation=32, ha="right", fontsize=8)
+        ax_auc.set_ylim(0, 1.02)
+        ax_auc.set_ylabel("Failure AUROC")
+        ax_auc.set_title("Failure Detection AUROC Under Distractors")
+        ax_auc.grid(axis="y", alpha=0.25)
+        ax_auc.legend(fontsize=7.5)
+
+    # Panel C: Live Regime 3 / Class D Compute-Matched SR vs Mean N_CEM
+    if ax_live is not None and live_rows:
+        df_live = pd.DataFrame(live_rows)
+        for is_p5, col, marker, lbl_grp in [
+            (False, "#8c8c8c", "o", "Phase 4 Baselines"),
+            (True, "#c44e52", "*", "Phase 5 Live Fixes"),
+        ]:
+            sub = df_live[df_live["is_phase5"] == is_p5]
+            if sub.empty:
+                continue
+            ax_live.scatter(
+                sub["mean_cem_calls"],
+                sub["success_rate_pct"],
+                c=col,
+                marker=marker,
+                s=110 if is_p5 else 70,
+                label=lbl_grp,
+                zorder=4 if is_p5 else 3,
+            )
+            for _, row in sub.iterrows():
+                ax_live.annotate(
+                    f"{row['regime']}:{row['label']}",
+                    (row["mean_cem_calls"], row["success_rate_pct"]),
+                    textcoords="offset points",
+                    xytext=(4, 4),
+                    fontsize=7,
+                )
+        ax_live.set_xlabel("Mean CEM Calls / Episode")
+        ax_live.set_ylabel("Success Rate (%)")
+        ax_live.set_title("Live Compute vs SR (Class C / D)")
+        ax_live.set_ylim(-2, 102)
+        ax_live.grid(alpha=0.25)
+        ax_live.legend(fontsize=7.5)
+
+    fig.suptitle(title_prefix, fontsize=12.5, y=1.02)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+

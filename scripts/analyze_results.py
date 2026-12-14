@@ -28,18 +28,23 @@ from src.calibration import (
     evaluate_all_signals_h1,
     evaluate_h2_suite,
     evaluate_h3_regime,
+    evaluate_phase5_h2_fixes,
+    evaluate_phase5_live_fixes,
     split_cal_test_by_seeds,
 )
 from src.plotting import (
     build_table1_rows,
     format_ledger_c_markdown,
     format_ledger_d_markdown,
+    format_phase5_h2_fixes_markdown,
+    format_phase5_live_fixes_markdown,
     format_table1_markdown,
     format_table2_h3_markdown,
     plot_figure1_h1,
     plot_figure2_h2,
     plot_figure3_h2,
     plot_figure4_h3,
+    plot_figure5_fixes,
 )
 
 
@@ -130,6 +135,8 @@ def analyze_dataframe(
 
 def _resolve_parquet_path(path_arg: str) -> Path:
     pq_input = Path(path_arg)
+    if not pq_input.exists() and not pq_input.is_absolute() and (REPO_ROOT / pq_input).exists():
+        pq_input = REPO_ROOT / pq_input
     if pq_input.is_dir():
         pq_path = pq_input / "steps.parquet"
         if not pq_path.exists():
@@ -404,15 +411,166 @@ def run_h3_mode(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_dir_path(raw: str | Path) -> Path:
+    p = Path(raw)
+    if not p.exists() and not p.is_absolute() and (REPO_ROOT / p).exists():
+        return REPO_ROOT / p
+    return p
+
+
+def _collect_regime_runs(root: Path) -> dict[str, list[dict[str, Any]]]:
+    runs_by_regime: dict[str, list[dict[str, Any]]] = {}
+    if not root.exists():
+        return runs_by_regime
+    for reg_dir in sorted(root.iterdir()):
+        if not reg_dir.is_dir() or reg_dir.name in ("h3_analysis", "shards", "h2_analysis"):
+            continue
+        reg_runs: list[dict[str, Any]] = []
+        for cond_dir in sorted(reg_dir.iterdir()):
+            pq_file = cond_dir / "steps.parquet"
+            if not (cond_dir.is_dir() and pq_file.exists()):
+                continue
+            df = pd.read_parquet(pq_file)
+            if df.empty:
+                continue
+            sum_file = cond_dir / "eval_summary.json"
+            meta_file = cond_dir / "run_meta.json"
+            summary = json.loads(sum_file.read_text(encoding="utf-8")) if sum_file.exists() else {}
+            meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+            strat, param = _infer_strategy_and_param(cond_dir, summary or meta)
+            reg_runs.append(
+                {
+                    "strategy": strat,
+                    "label": cond_dir.name,
+                    "param": param,
+                    "df": df,
+                    "summary": summary,
+                }
+            )
+        if reg_runs:
+            runs_by_regime[reg_dir.name] = reg_runs
+    return runs_by_regime
+
+
+def run_phase5_mode(args: argparse.Namespace) -> int:
+    clean_pq_arg = args.clean_parquet or args.parquet or "outputs/phase2_h1/pusht/steps.parquet"
+    clean_pq = _resolve_parquet_path(clean_pq_arg)
+
+    env_label = args.env_label or "pusht"
+    fig_slug = env_label.replace("/", "_").replace(":", "_")
+
+    if args.output_dir:
+        raw_out = Path(args.output_dir)
+        if not raw_out.is_absolute() and not raw_out.exists():
+            output_dir = REPO_ROOT / raw_out
+        else:
+            output_dir = raw_out
+    else:
+        output_dir = REPO_ROOT / "outputs" / "phase5_fixes" / fig_slug
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    p3_raw = args.phase3_dir or "outputs/phase3_h2/pusht"
+    p3_dir = _resolve_dir_path(p3_raw) if not args.conditions else None
+
+    p4_confirm_dir = _resolve_dir_path(args.phase4_confirm_dir or "outputs/phase4_h3/pusht_confirm")
+    p5_live_dir = _resolve_dir_path(args.phase5_live_dir or f"outputs/phase5_fixes/{fig_slug}_live")
+    baseline_runs = _collect_regime_runs(p4_confirm_dir) if p4_confirm_dir.exists() else {}
+    live_runs = _collect_regime_runs(p5_live_dir) if p5_live_dir.exists() else {}
+
+    h2_fixes: dict[str, Any] = {"rows": [], "conditions": {}}
+    cal_seeds: list[int] = []
+    clean_test_seeds: list[int] = []
+    has_offline = clean_pq.exists() and (bool(args.conditions) or (p3_dir is not None and p3_dir.exists()))
+    if not has_offline and not live_runs:
+        raise FileNotFoundError(
+            f"Neither offline Phase 2/3 data ({clean_pq}) nor live Phase 5 runs ({p5_live_dir}) found."
+        )
+
+    if has_offline:
+        clean_df = pd.read_parquet(clean_pq)
+        if clean_df.empty:
+            raise ValueError(f"Clean parquet {clean_pq} is empty.")
+        meta_path = Path(args.run_meta) if args.run_meta else (clean_pq.parent / "run_meta.json")
+        run_meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else None
+        cal_seeds, clean_test_seeds = _infer_cal_test_seeds(
+            clean_df, run_meta, args.cal_seeds, args.clean_test_seeds or args.test_seeds
+        )
+        clean_cal_df, clean_test_df = split_cal_test_by_seeds(clean_df, cal_seeds, clean_test_seeds)
+        cond_paths = _discover_h2_conditions(args.conditions, str(p3_dir) if p3_dir else None)
+        cond_dfs = {cname: pd.read_parquet(cpath) for cname, cpath in cond_paths.items()}
+        h2_fixes = evaluate_phase5_h2_fixes(
+            clean_cal_df,
+            clean_test_df,
+            cond_dfs,
+            env_label=env_label,
+            alphas=(float(args.alpha),),
+            n_boot=args.n_boot,
+            boot_seed=args.boot_seed,
+        )
+        h2_rows = h2_fixes["rows"]
+        pd.DataFrame(h2_rows).to_csv(output_dir / "phase5_h2_fixes.csv", index=False)
+        h2_md_text = format_phase5_h2_fixes_markdown(h2_rows)
+        (output_dir / "phase5_h2_fixes.md").write_text(h2_md_text, encoding="utf-8")
+    else:
+        h2_md_text = ""
+
+    live_fixes: dict[str, Any] | None = None
+    if live_runs:
+        live_fixes = evaluate_phase5_live_fixes(
+            baseline_runs,
+            live_runs,
+            n_boot=args.n_boot,
+            boot_seed=args.boot_seed,
+        )
+        live_rows = live_fixes["rows"]
+        pd.DataFrame(live_rows).to_csv(output_dir / "phase5_live_fixes.csv", index=False)
+        live_md_text = format_phase5_live_fixes_markdown(live_rows)
+        (output_dir / "phase5_live_fixes.md").write_text(live_md_text, encoding="utf-8")
+        (output_dir / "phase5_live_fixes.json").write_text(
+            json.dumps({"mode": "phase5_live", "rows": live_rows, "regimes": live_fixes["regimes"]}, indent=2),
+            encoding="utf-8",
+        )
+
+    fig5_path = plot_figure5_fixes(
+        h2_fixes,
+        live_fixes,
+        output_dir / f"figure5_fixes_{fig_slug}.png",
+        title_prefix=f"Phase 5 Zero-Retraining Inference Fixes ({env_label})",
+    )
+
+    h2_json = output_dir / "phase5_h2_fixes.json"
+    h2_csv = output_dir / "phase5_h2_fixes.csv"
+    h2_md = output_dir / "phase5_h2_fixes.md"
+    payload = {
+        "mode": "phase5",
+        "clean_parquet": str(clean_pq) if has_offline else None,
+        "cal_seeds": cal_seeds,
+        "clean_test_seeds": clean_test_seeds,
+        "figure5_path": str(fig5_path),
+        "h2_fixes": h2_fixes if has_offline else None,
+        "live_fixes": live_fixes,
+    }
+    h2_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print(f"[analyze_results:phase5] Wrote {h2_json} and {fig5_path}")
+    if h2_md_text:
+        print(f"[analyze_results:phase5] Offline H2 fixes -> {h2_csv}, {h2_md}")
+        print(h2_md_text, flush=True)
+    if live_fixes:
+        print("=== LIVE PHASE 5 COMPARISON ===")
+        print(format_phase5_live_fixes_markdown(live_fixes["rows"]), flush=True)
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Analyze Phase 2 H1 / Phase 3 H2 / Phase 4 H3 Parquet telemetry."
+        description="Analyze Phase 2 H1 / Phase 3 H2 / Phase 4 H3 / Phase 5 Parquet telemetry."
     )
     parser.add_argument(
         "--mode",
-        choices=["h1", "h2", "h3"],
+        choices=["h1", "h2", "h3", "phase5"],
         default="h1",
-        help="Analysis mode: h1 (Table 1/Fig 1), h2 (Ledger C/Fig 2-3), or h3 (Table 2/Ledger D/Fig 4).",
+        help="Analysis mode: h1, h2, h3, or phase5.",
     )
     parser.add_argument(
         "--parquet",
@@ -453,6 +611,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Directory containing <regime>/<condition>/steps.parquet subdirectories for h3.",
     )
     parser.add_argument(
+        "--phase4-confirm-dir",
+        default=None,
+        help="Directory containing Phase 4 confirm baselines for phase5 live comparison.",
+    )
+    parser.add_argument(
+        "--phase5-live-dir",
+        default=None,
+        help="Directory containing Phase 5 live runs (<regime>/<cond>/steps.parquet).",
+    )
+    parser.add_argument(
         "--target-budget-ratio",
         type=float,
         default=0.5,
@@ -473,6 +641,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_h2_mode(args)
     if args.mode == "h3":
         return run_h3_mode(args)
+    if args.mode == "phase5":
+        return run_phase5_mode(args)
     if not args.parquet:
         raise ValueError("--parquet is required when --mode h1.")
     pq_path = _resolve_parquet_path(args.parquet)

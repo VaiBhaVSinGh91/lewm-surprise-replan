@@ -1240,6 +1240,7 @@ def build_ledger_d_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+
 def build_table2_h3_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract 50%-budget operating point per (regime, strategy) for Table 2."""
     rows: list[dict[str, Any]] = []
@@ -1268,5 +1269,497 @@ def build_table2_h3_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
                 }
             )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Inference-Time Distractor Fixes (Offline H2 Re-Scoring & Live Eval)
+# ---------------------------------------------------------------------------
+
+PHASE5_SCALAR_SIGNALS: tuple[str, ...] = (
+    "s_1step",
+    "s_plan_norm",
+    "s_cos",
+    "s_med_sub_w3",
+    "s_med_sub_w5",
+)
+
+PHASE5_AND_GATES: dict[str, tuple[str, str]] = {
+    "and_s1_elite_std": ("s_1step", "elite_std"),
+    "and_s1_goal_cost": ("s_1step", "goal_cost_causal"),
+    "and_splan_elite_std": ("s_plan_norm", "elite_std"),
+    "and_s1_progress_stall": ("s_1step", "progress_stall_causal"),
+}
+
+
+def add_phase5_offline_signals(
+    df: pd.DataFrame,
+    age_medians: dict[int, float] | None = None,
+) -> pd.DataFrame:
+    """Add strictly causal Phase 5 offline signals to a telemetry dataframe.
+
+    Adds:
+    - ``s_med_sub_w3``, ``s_med_sub_w5``: ``s_1step_t - median(past w macro-steps)``,
+      with ``0.0`` at the first finite macro-step of each episode.
+    - ``goal_cost_causal``: forward-filled causal ``goal_cost`` per episode.
+    - ``progress_stall_causal``: causal ``z_to_goal_dist`` delta across anchor
+      steps (``step_idx == 0`` or finite ``s_1step``), falling back to
+      ``delta_goal_cost`` if ``z_to_goal_dist`` is absent.
+    """
+    out = add_derived_surprise_signals(df, age_medians=age_medians)
+
+    valid_s1 = np.isfinite(out["s_1step"]) if "s_1step" in out.columns else pd.Series(False, index=out.index)
+    for w in (3, 5):
+        col = f"s_med_sub_w{w}"
+        out[col] = np.nan
+        if valid_s1.any():
+            past_med = (
+                out.loc[valid_s1]
+                .groupby("_ep_uid", sort=False)["s_1step"]
+                .transform(lambda s: s.shift(1).rolling(window=w, min_periods=1).median())
+            )
+            diff_vals = np.where(
+                np.isfinite(past_med.to_numpy(dtype=np.float64)),
+                out.loc[valid_s1, "s_1step"].to_numpy(dtype=np.float64)
+                - past_med.to_numpy(dtype=np.float64),
+                0.0,
+            )
+            out.loc[valid_s1, col] = diff_vals
+
+    if "goal_cost" in out.columns:
+        out["goal_cost_causal"] = out.groupby("_ep_uid", sort=False)["goal_cost"].ffill()
+    else:
+        out["goal_cost_causal"] = np.nan
+
+    if "z_to_goal_dist" in out.columns:
+        out["progress_stall_causal"] = np.nan
+        anchor_mask = valid_s1.copy()
+        if "step_idx" in out.columns:
+            anchor_mask = anchor_mask | (out["step_idx"] == out.groupby("_ep_uid", sort=False)["step_idx"].transform("min"))
+        anchor_mask = anchor_mask & np.isfinite(out["z_to_goal_dist"])
+        if anchor_mask.any():
+            z_diff = (
+                out.loc[anchor_mask]
+                .groupby("_ep_uid", sort=False)["z_to_goal_dist"]
+                .diff()
+                .fillna(0.0)
+            )
+            out.loc[anchor_mask, "progress_stall_causal"] = z_diff
+    elif "delta_goal_cost" in out.columns:
+        out["progress_stall_causal"] = out["delta_goal_cost"]
+    else:
+        out["progress_stall_causal"] = np.nan
+
+    return out
+
+
+def _ecdf_array(sorted_ref: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Right-continuous empirical CDF values in [0, 1] preserving NaNs."""
+    out = np.full(len(values), np.nan, dtype=np.float64)
+    finite = np.isfinite(values)
+    if len(sorted_ref) == 0 or not finite.any():
+        return out
+    ranks = np.searchsorted(sorted_ref, values[finite], side="right")
+    out[finite] = ranks / float(len(sorted_ref))
+    return out
+
+
+def calibrate_and_gate_thresholds(
+    cal_df: pd.DataFrame,
+    sig1: str,
+    sig2: str,
+    *,
+    alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Calibrate FIPER-style AND-gate ``(sig1 > tau_1) & (sig2 > tau_2)`` strictly on D_cal^+.
+
+    Maps both signals via clean-success marginal ECDFs fitted on ``D_cal^+``,
+    scores each step by ``min(F1(sig1), F2(sig2))``, and applies split-conformal
+    ``conformal_quantile`` over per-episode maxima on ``D_cal^+`` so clean
+    false-alarm rate stays bounded by ``alpha``.
+    """
+    if not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    cal_pos = select_clean_successes(cal_df)
+    if "_ep_uid" not in cal_pos.columns:
+        cal_pos = cal_pos.copy()
+        cal_pos["_ep_uid"] = _episode_uid_series(cal_pos)
+
+    v1 = cal_pos[sig1].to_numpy(dtype=np.float64) if sig1 in cal_pos.columns else np.array([])
+    v2 = cal_pos[sig2].to_numpy(dtype=np.float64) if sig2 in cal_pos.columns else np.array([])
+    both_finite = np.isfinite(v1) & np.isfinite(v2)
+    ref1 = np.sort(v1[both_finite])
+    ref2 = np.sort(v2[both_finite])
+
+    if len(ref1) == 0 or len(ref2) == 0:
+        return {
+            "sig1": sig1,
+            "sig2": sig2,
+            "alpha": float(alpha),
+            "n_cal_pos": 0,
+            "q_star": float("nan"),
+            "tau_1": float("nan"),
+            "tau_2": float("nan"),
+            "cal_fpr": float("nan"),
+            "ref1": ref1,
+            "ref2": ref2,
+        }
+
+    f1 = _ecdf_array(ref1, v1)
+    f2 = _ecdf_array(ref2, v2)
+    joint_step = np.where(both_finite, np.minimum(f1, f2), np.nan)
+
+    tmp = cal_pos[["_ep_uid"]].copy()
+    tmp["_joint"] = joint_step
+    ep_max = (
+        tmp.groupby("_ep_uid", sort=False)["_joint"]
+        .agg(lambda s: float(np.nanmax(s)) if np.isfinite(s).any() else np.nan)
+        .to_numpy(dtype=np.float64)
+    )
+    finite_ep = ep_max[np.isfinite(ep_max)]
+    q_star = conformal_quantile(finite_ep, alpha)
+    if not np.isfinite(q_star):
+        q_star = 1.0 - alpha
+
+    tau_1 = float(np.quantile(ref1, min(max(q_star, 0.0), 1.0)))
+    tau_2 = float(np.quantile(ref2, min(max(q_star, 0.0), 1.0)))
+
+    # Guarantee finite-sample empirical clean FPR <= alpha when ties occur at tau_1/tau_2
+    tmp["_hit"] = both_finite & (v1 > tau_1) & (v2 > tau_2)
+    cal_ep_alarm = tmp.groupby("_ep_uid", sort=False)["_hit"].any().to_numpy(dtype=bool)
+    cal_fpr = float(np.mean(cal_ep_alarm)) if len(cal_ep_alarm) else float("nan")
+    if np.isfinite(cal_fpr) and cal_fpr > alpha:
+        for q_try in np.linspace(min(q_star + 0.01, 1.0), 1.0, 20):
+            t1_try = float(np.quantile(ref1, float(q_try)))
+            t2_try = float(np.quantile(ref2, float(q_try)))
+            hit_try = both_finite & (v1 > t1_try) & (v2 > t2_try)
+            tmp["_hit"] = hit_try
+            fpr_try = float(tmp.groupby("_ep_uid", sort=False)["_hit"].any().mean())
+            tau_1, tau_2, cal_fpr, q_star = t1_try, t2_try, fpr_try, float(q_try)
+            if fpr_try <= alpha:
+                break
+
+    return {
+        "sig1": sig1,
+        "sig2": sig2,
+        "alpha": float(alpha),
+        "n_cal_pos": int(len(finite_ep)),
+        "q_star": float(q_star),
+        "tau_1": tau_1,
+        "tau_2": tau_2,
+        "cal_fpr": cal_fpr,
+        "ref1": ref1,
+        "ref2": ref2,
+    }
+
+
+def _evaluate_and_gate_on_df(
+    df: pd.DataFrame,
+    gate_cal: dict[str, Any],
+) -> pd.DataFrame:
+    """Evaluate a calibrated AND-gate over all episodes in ``df``."""
+    work = df if "_ep_uid" in df.columns else add_phase5_offline_signals(df)
+    sig1, sig2 = gate_cal["sig1"], gate_cal["sig2"]
+    tau_1, tau_2 = gate_cal["tau_1"], gate_cal["tau_2"]
+    ref1, ref2 = gate_cal["ref1"], gate_cal["ref2"]
+
+    rows: list[dict[str, Any]] = []
+    for uid, grp in work.groupby("_ep_uid", sort=False):
+        grp_s = grp.sort_values("step_idx")
+        v1 = grp_s[sig1].to_numpy(dtype=np.float64) if sig1 in grp_s else np.full(len(grp_s), np.nan)
+        v2 = grp_s[sig2].to_numpy(dtype=np.float64) if sig2 in grp_s else np.full(len(grp_s), np.nan)
+        steps = grp_s["step_idx"].to_numpy(dtype=np.float64)
+        t_total = max(float(steps[-1]) if len(steps) > 0 else 1.0, 1.0)
+
+        both = np.isfinite(v1) & np.isfinite(v2)
+        joint_step = np.where(
+            both,
+            np.minimum(_ecdf_array(ref1, v1), _ecdf_array(ref2, v2)),
+            np.nan,
+        )
+        score = float(np.nanmax(joint_step)) if np.isfinite(joint_step).any() else float("nan")
+        hit = both & np.isfinite(tau_1) & np.isfinite(tau_2) & (v1 > tau_1) & (v2 > tau_2)
+        if hit.any():
+            idx = int(np.argmax(hit))
+            alarm = True
+            t_alarm = float(steps[idx])
+            dt_norm = t_alarm / t_total
+        else:
+            alarm = False
+            t_alarm = float("nan")
+            dt_norm = float("nan")
+
+        succ = bool(grp_s["episode_success"].iloc[0])
+        rows.append(
+            {
+                "_ep_uid": uid,
+                "seed": int(grp_s["seed"].iloc[0]) if "seed" in grp_s else int(grp_s["episode_idx"].iloc[0]),
+                "y_fail": int(not succ),
+                "score": score,
+                "alarm": alarm,
+                "t_alarm": t_alarm,
+                "dt_norm": dt_norm,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def evaluate_phase5_h2_fixes(
+    clean_cal_df: pd.DataFrame,
+    clean_test_df: pd.DataFrame | None,
+    cond_dfs: dict[str, pd.DataFrame],
+    *,
+    env_label: str = "pusht",
+    scalar_signals: tuple[str, ...] = PHASE5_SCALAR_SIGNALS,
+    and_gates: dict[str, tuple[str, str]] | None = None,
+    alphas: tuple[float, ...] = (0.05,),
+    n_boot: int = 1000,
+    boot_seed: int = 42,
+) -> dict[str, Any]:
+    """Offline Phase 5 H2 re-scoring comparing scalar & FIPER AND-gated fixes."""
+    gate_specs = and_gates if and_gates is not None else PHASE5_AND_GATES
+    cal_pos_raw = select_clean_successes(clean_cal_df)
+    age_medians = fit_plan_age_medians(cal_pos_raw)
+    cal_pos = add_phase5_offline_signals(cal_pos_raw, age_medians=age_medians)
+
+    scalar_cal: dict[str, dict[str, dict[str, Any]]] = {}
+    for sig in scalar_signals:
+        if sig not in cal_pos.columns:
+            continue
+        scalar_cal[sig] = {
+            f"alpha_{a:.2f}": calibrate_global_threshold(cal_pos, sig, a)
+            for a in alphas
+        }
+
+    gate_cal: dict[str, dict[str, dict[str, Any]]] = {}
+    for gname, (s1, s2) in gate_specs.items():
+        if s1 not in cal_pos.columns or s2 not in cal_pos.columns:
+            continue
+        gate_cal[gname] = {
+            f"alpha_{a:.2f}": calibrate_and_gate_thresholds(cal_pos, s1, s2, alpha=a)
+            for a in alphas
+        }
+
+    eval_frames: dict[str, pd.DataFrame] = {}
+    if clean_test_df is not None and not clean_test_df.empty:
+        eval_frames["clean"] = add_phase5_offline_signals(clean_test_df, age_medians=age_medians)
+    for cname, cdf in cond_dfs.items():
+        if cdf is not None and not cdf.empty:
+            eval_frames[cname] = add_phase5_offline_signals(cdf, age_medians=age_medians)
+
+    conditions_out: dict[str, Any] = {}
+    flat_rows: list[dict[str, Any]] = []
+
+    for cname, df_w in eval_frames.items():
+        sr_pct, n_ep, n_succ, n_fail = _episode_success_rate(df_w)
+        fixes_out: dict[str, Any] = {}
+
+        for sig, by_alpha in scalar_cal.items():
+            fixes_out[sig] = {}
+            for alpha in alphas:
+                akey = f"alpha_{alpha:.2f}"
+                cal_info = by_alpha[akey]
+                ep_df = _evaluate_episode_alarms(df_w, sig, eta=cal_info["eta"])
+                y = ep_df["y_fail"].to_numpy(dtype=int)
+                sc = ep_df["score"].to_numpy(dtype=np.float64)
+                al = ep_df["alarm"].to_numpy(dtype=bool)
+                dt = ep_df["dt_norm"].to_numpy(dtype=np.float64)
+                m = _compute_binary_metrics_from_ep_arrays(y, sc, al, dt)
+                succ_m = y == 0
+                benign_fpr = float(np.mean(al[succ_m])) if succ_m.any() else float("nan")
+                cis = paired_bootstrap_ci(y, sc, al, dt, n_boot=n_boot, seed=boot_seed) if n_boot > 0 else {}
+                rec = {
+                    **m,
+                    "benign_ood_fpr": benign_fpr,
+                    "eta": cal_info["eta"],
+                    "bootstrap_ci_95": cis,
+                }
+                fixes_out[sig][akey] = rec
+                flat_rows.append(
+                    {
+                        "condition": cname,
+                        "fix": sig,
+                        "kind": "scalar",
+                        "alpha": float(alpha),
+                        "n_episodes": n_ep,
+                        "sr_pct": sr_pct,
+                        "auroc": m["auroc"],
+                        "auprc": m["auprc"],
+                        "tpr": m["tpr"],
+                        "precision": m["precision"],
+                        "benign_ood_fpr": benign_fpr,
+                        "fpr": m["fpr"],
+                        "twa": m["twa"],
+                    }
+                )
+
+        for gname, by_alpha in gate_cal.items():
+            fixes_out[gname] = {}
+            for alpha in alphas:
+                akey = f"alpha_{alpha:.2f}"
+                g_info = by_alpha[akey]
+                ep_df = _evaluate_and_gate_on_df(df_w, g_info)
+                y = ep_df["y_fail"].to_numpy(dtype=int)
+                sc = ep_df["score"].to_numpy(dtype=np.float64)
+                al = ep_df["alarm"].to_numpy(dtype=bool)
+                dt = ep_df["dt_norm"].to_numpy(dtype=np.float64)
+                m = _compute_binary_metrics_from_ep_arrays(y, sc, al, dt)
+                succ_m = y == 0
+                benign_fpr = float(np.mean(al[succ_m])) if succ_m.any() else float("nan")
+                cis = paired_bootstrap_ci(y, sc, al, dt, n_boot=n_boot, seed=boot_seed) if n_boot > 0 else {}
+                rec = {
+                    **m,
+                    "benign_ood_fpr": benign_fpr,
+                    "q_star": g_info["q_star"],
+                    "tau_1": g_info["tau_1"],
+                    "tau_2": g_info["tau_2"],
+                    "cal_fpr": g_info["cal_fpr"],
+                    "bootstrap_ci_95": cis,
+                }
+                fixes_out[gname][akey] = rec
+                flat_rows.append(
+                    {
+                        "condition": cname,
+                        "fix": gname,
+                        "kind": "and_gate",
+                        "alpha": float(alpha),
+                        "n_episodes": n_ep,
+                        "sr_pct": sr_pct,
+                        "auroc": m["auroc"],
+                        "auprc": m["auprc"],
+                        "tpr": m["tpr"],
+                        "precision": m["precision"],
+                        "benign_ood_fpr": benign_fpr,
+                        "fpr": m["fpr"],
+                        "twa": m["twa"],
+                    }
+                )
+
+        conditions_out[cname] = {
+            "n_episodes": n_ep,
+            "n_success": n_succ,
+            "n_fail": n_fail,
+            "sr_pct": sr_pct,
+            "fixes": fixes_out,
+        }
+
+    gate_meta = {
+        g: {
+            ak: {k: v for k, v in info.items() if k not in ("ref1", "ref2")}
+            for ak, info in by_a.items()
+        }
+        for g, by_a in gate_cal.items()
+    }
+    return {
+        "env_label": env_label,
+        "n_cal_pos_episodes": int(cal_pos["_ep_uid"].nunique()),
+        "alphas": [float(a) for a in alphas],
+        "scalar_thresholds": scalar_cal,
+        "and_gate_thresholds": gate_meta,
+        "conditions": conditions_out,
+        "rows": flat_rows,
+    }
+
+
+def evaluate_phase5_live_fixes(
+    baseline_runs: dict[str, list[dict[str, Any]]],
+    live_runs: dict[str, list[dict[str, Any]]],
+    *,
+    n_boot: int = 1000,
+    boot_seed: int = 42,
+) -> dict[str, Any]:
+    """Compare Phase 5 live triggers against Phase 4 baselines per regime."""
+    regimes_out: dict[str, Any] = {}
+    rows: list[dict[str, Any]] = []
+
+    all_regimes = sorted(live_runs.keys())
+    for reg in all_regimes:
+        combined = list(baseline_runs.get(reg, [])) + list(live_runs.get(reg, []))
+        if not combined:
+            continue
+
+        ep_tables: dict[str, pd.DataFrame] = {}
+        stats_list: list[dict[str, Any]] = []
+        for run in combined:
+            label = str(run["label"])
+            strat = str(run["strategy"])
+            df = run["df"]
+            summ = run.get("summary") or {}
+            ep_df = _extract_episode_outcomes_from_df(df)
+            ep_tables[label] = ep_df
+            n_ep = int(len(ep_df))
+            sr_pct = float(ep_df["episode_success"].mean() * 100.0) if n_ep else float("nan")
+            mean_cem = float(ep_df["cem_calls"].mean()) if n_ep else float("nan")
+            mean_pred = float(ep_df["pred_passes"].mean()) if n_ep else float("nan")
+            eps_min = float(summ.get("eps_per_min", float("nan")))
+            stats_list.append(
+                {
+                    "regime": reg,
+                    "label": label,
+                    "strategy": strat,
+                    "param": run.get("param"),
+                    "is_phase5": label in {r["label"] for r in live_runs.get(reg, [])},
+                    "n_episodes": n_ep,
+                    "success_rate_pct": sr_pct,
+                    "mean_cem_calls": mean_cem,
+                    "mean_pred_passes": mean_pred,
+                    "eps_per_min": eps_min,
+                }
+            )
+
+        by_label = {s["label"]: s for s in stats_list}
+        ref_k5 = next((l for l in by_label if l.startswith("fixed_k_5")), None)
+        ref_fs = next((l for l in by_label if l.startswith("fixed_surprise")), None)
+        ref_ada = next((l for l in by_label if l.startswith("adarep")), None)
+
+        for s in stats_list:
+            ep_a = ep_tables[s["label"]]
+            for ref_name, ref_lbl in (
+                ("vs_k5", ref_k5),
+                ("vs_fixed_surprise", ref_fs),
+                ("vs_adarep", ref_ada),
+            ):
+                if ref_lbl is None or ref_lbl == s["label"]:
+                    s[f"delta_sr_{ref_name}"] = {}
+                    s[f"delta_cem_{ref_name}"] = float("nan")
+                    continue
+                ep_b = ep_tables[ref_lbl]
+                joined = ep_a.merge(ep_b, on="seed", suffixes=("_a", "_b"))
+                if not joined.empty:
+                    s[f"delta_sr_{ref_name}"] = paired_bootstrap_delta(
+                        joined["episode_success_a"].to_numpy(),
+                        joined["episode_success_b"].to_numpy(),
+                        n_boot=n_boot,
+                        seed=boot_seed,
+                    )
+                    s[f"delta_cem_{ref_name}"] = float(
+                        np.mean(joined["cem_calls_a"].to_numpy(dtype=np.float64) - joined["cem_calls_b"].to_numpy(dtype=np.float64))
+                    )
+                else:
+                    s[f"delta_sr_{ref_name}"] = {}
+                    s[f"delta_cem_{ref_name}"] = float("nan")
+
+            rows.append(
+                {
+                    "regime": reg,
+                    "label": s["label"],
+                    "strategy": s["strategy"],
+                    "is_phase5": s["is_phase5"],
+                    "n_episodes": s["n_episodes"],
+                    "success_rate_pct": s["success_rate_pct"],
+                    "mean_cem_calls": s["mean_cem_calls"],
+                    "mean_pred_passes": s["mean_pred_passes"],
+                    "eps_per_min": s["eps_per_min"],
+                    "delta_sr_vs_k5_pp": s["delta_sr_vs_k5"].get("delta_sr_pp", float("nan")),
+                    "delta_sr_vs_fs_pp": s["delta_sr_vs_fixed_surprise"].get("delta_sr_pp", float("nan")),
+                    "delta_cem_vs_fs": s["delta_cem_vs_fixed_surprise"],
+                    "delta_sr_vs_adarep_pp": s["delta_sr_vs_adarep"].get("delta_sr_pp", float("nan")),
+                    "delta_cem_vs_adarep": s["delta_cem_vs_adarep"],
+                }
+            )
+
+        regimes_out[reg] = stats_list
+
+    return {"regimes": regimes_out, "rows": rows}
+
 
 

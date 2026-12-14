@@ -108,7 +108,11 @@ def load_lewm_model(cfg: dict[str, Any]) -> torch.nn.Module:
 
 
 def _resolve_regime_distractor(exp_cfg: dict[str, Any], regime_name: str):
-    reg_map = {r["name"]: r for r in exp_cfg.get("regimes", []) if "name" in r}
+    regimes_raw = exp_cfg.get("regimes", [])
+    if isinstance(regimes_raw, dict):
+        reg_map = {k: (v if isinstance(v, dict) else {"distractor": v}) for k, v in regimes_raw.items()}
+    else:
+        reg_map = {r["name"]: r for r in regimes_raw if isinstance(r, dict) and "name" in r}
     if regime_name in reg_map:
         reg = reg_map[regime_name]
         dist_kind = reg.get("distractor")
@@ -135,7 +139,10 @@ def _resolve_trigger_strategy(
     tcfg = dict(trig_defs.get(canonical, {}))
     kind = str(tcfg.get("kind", trigger_name))
     k_max = int(tcfg.get("k_max", 5))
-    param: Any = param_str if param_str is not None else tcfg.get("confirm_param")
+    if param_str is not None:
+        param: Any = [float(x.strip()) for x in param_str.split(",")] if "," in param_str else param_str
+    else:
+        param = tcfg.get("confirm_param", tcfg.get("threshold", tcfg.get("surprise_threshold")))
 
     extra: dict[str, Any] = {}
     for k in (
@@ -147,9 +154,17 @@ def _resolve_trigger_strategy(
         "ema_beta",
         "gamma",
         "deviation_signal",
+        "window",
+        "threshold",
+        "gate_mode",
+        "gate_threshold",
+        "surprise_threshold",
     ):
         if k in tcfg:
             extra[k] = tcfg[k]
+
+    if param_str is not None and not isinstance(param, list):
+        extra.pop("surprise_threshold", None)
 
     if kind == "adarep":
         ad_cfg = exp_cfg.get("adarep_params", {})
@@ -406,10 +421,12 @@ def main(argv: list[str] | None = None) -> int:
         seeds = parse_seeds(args.seeds)
     elif "sweep_seeds" in cfg.get("task_overrides", {}):
         seeds = parse_seeds(cfg["task_overrides"]["sweep_seeds"])
+    elif "confirm_seeds" in cfg.get("task_overrides", {}):
+        seeds = parse_seeds(cfg["task_overrides"]["confirm_seeds"])
     else:
         seeds = list(range(100, 150))
 
-    param_slug = str(args.param if args.param is not None else "confirm").replace(".", "p")
+    param_slug = str(args.param if args.param is not None else "confirm").replace(".", "p").replace(",", "_")
     default_out = (
         Path(exp_cfg.get("output_dir", "outputs/phase4_h3"))
         / args.env
