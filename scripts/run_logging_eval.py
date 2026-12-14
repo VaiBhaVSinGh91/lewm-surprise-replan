@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.adapters import LeWMAdapter
+from src.adapters import LeWMAdapter, load_world_model_adapter
 from src.distractors import build_distractor
 from src.instrumentation import (
     InstrumentedWorldModelPolicy,
@@ -74,7 +74,7 @@ def load_merged_task_config(env_key: str, exp_cfg: dict[str, Any]) -> dict[str, 
     if not env_cfg_path.exists():
         raise FileNotFoundError(f"Missing env config: {env_cfg_path}")
     cfg = load_yaml(env_cfg_path)
-    for k in ("seed", "num_envs", "dtype", "eval_goal_mode"):
+    for k in ("seed", "num_envs", "dtype", "eval_goal_mode", "model"):
         if k in exp_cfg:
             cfg[k] = exp_cfg[k]
     if "plan_config" in exp_cfg:
@@ -85,10 +85,10 @@ def load_merged_task_config(env_key: str, exp_cfg: dict[str, Any]) -> dict[str, 
         cfg.setdefault("eval", {}).update(exp_cfg["eval"])
 
     task_overrides = exp_cfg.get("tasks", {}).get(env_key, {})
-    for k in ("eval_goal_mode", "dtype", "num_envs"):
+    for k in ("eval_goal_mode", "dtype", "num_envs", "model"):
         if k in task_overrides:
             cfg[k] = task_overrides[k]
-    for k in ("eval_budget", "goal_offset_steps", "max_episode_steps"):
+    for k in ("eval_budget", "goal_offset_steps", "max_episode_steps", "img_size", "world_image_shape"):
         if k in task_overrides:
             cfg.setdefault("eval", {})[k] = task_overrides[k]
     cfg["task_overrides"] = task_overrides
@@ -120,6 +120,7 @@ def run_logging_eval(
     num_samples_override: int | None = None,
     n_steps_override: int | None = None,
     topk_override: int | None = None,
+    model_name: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run Fixed-K evaluation and return backfilled 32-column records + summary."""
     eval_cfg = cfg["eval"]
@@ -157,15 +158,30 @@ def run_logging_eval(
     pred_passes_per_ep: list[int] = []
     t_start = time.perf_counter()
 
-    model = load_lewm_model(cfg)
-    adapter = LeWMAdapter(
-        model=model,
-        history_size=int(cfg.get("history_size", 3)),
-        action_block=int(plan_dict["action_block"]),
-        dtype=dtype,
-        device=device,
+    selected_model = str(model_name or cfg.get("model", "lewm"))
+    if selected_model == "lewm":
+        model = load_lewm_model(cfg)
+        adapter = LeWMAdapter(
+            model=model,
+            history_size=int(cfg.get("history_size", 3)),
+            action_block=int(plan_dict["action_block"]),
+            dtype=dtype,
+            device=device,
+        )
+        img_size = int(eval_cfg.get("img_size", 224))
+    else:
+        adapter = load_world_model_adapter(
+            selected_model,
+            env_key=env_key,
+            dtype=dtype,
+            device=device,
+            action_block=int(plan_dict["action_block"]),
+        )
+        img_size = int(eval_cfg.get("img_size", getattr(adapter, "img_size", 196)))
+    world_img_shape = tuple(
+        int(x) for x in eval_cfg.get("world_image_shape", cfg.get("image_shape", [224, 224]))
     )
-    img_tf = build_imagenet_transform(int(eval_cfg.get("img_size", 224)))
+    img_tf = build_imagenet_transform(img_size)
     process: dict[str, Any] = {}
     if "action_mean" in cfg and "action_std" in cfg:
         process["action"] = build_action_scaler(cfg["action_mean"], cfg["action_std"])
@@ -179,7 +195,7 @@ def run_logging_eval(
         world = swm.World(
             cfg["env_name"],
             num_envs=bs,
-            image_shape=tuple(cfg.get("image_shape", [224, 224])),
+            image_shape=world_img_shape,
             max_episode_steps=max_ep_steps,
             **cfg.get("world_kwargs", {}),
         )
@@ -262,6 +278,8 @@ def run_logging_eval(
     test_seeds = parse_seeds(task_over["test_seeds"]) if "test_seeds" in task_over else []
 
     summary = {
+        "model": selected_model,
+        "img_size": img_size,
         "env_key": env_key,
         "env_name": cfg["env_name"],
         "dtype": dtype,
@@ -336,6 +354,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="moderate",
         help="Distractor severity ('mild', 'moderate', 'severe').",
     )
+    parser.add_argument(
+        "--model",
+        default=None,
+        choices=["lewm", "dinowm_noprop"],
+        help="World model adapter ('lewm' or 'dinowm_noprop'). Defaults to YAML model or 'lewm'.",
+    )
     return parser.parse_args(argv)
 
 
@@ -390,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         num_samples_override=args.num_samples,
         n_steps_override=args.n_steps,
         topk_override=args.topk,
+        model_name=args.model,
     )
 
     write_steps_parquet(records, output_dir / "steps.parquet")
@@ -400,6 +425,8 @@ def main(argv: list[str] | None = None) -> int:
         {
             "script": "scripts/run_logging_eval.py",
             "config": str(cfg_path),
+            "model": summary["model"],
+            "img_size": summary["img_size"],
             "env": args.env,
             "env_name": cfg["env_name"],
             "distractor": summary["distractor"],

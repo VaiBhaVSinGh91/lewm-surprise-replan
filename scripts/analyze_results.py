@@ -25,6 +25,7 @@ from src.calibration import (
     build_ledger_c_rows,
     build_ledger_d_rows,
     build_table2_h3_rows,
+    compare_models_h1_h2,
     evaluate_all_signals_h1,
     evaluate_h2_suite,
     evaluate_h3_regime,
@@ -38,6 +39,8 @@ from src.plotting import (
     format_ledger_d_markdown,
     format_phase5_h2_fixes_markdown,
     format_phase5_live_fixes_markdown,
+    format_phase6_h1_compare_markdown,
+    format_phase6_h2_compare_markdown,
     format_table1_markdown,
     format_table2_h3_markdown,
     plot_figure1_h1,
@@ -45,6 +48,7 @@ from src.plotting import (
     plot_figure3_h2,
     plot_figure4_h3,
     plot_figure5_fixes,
+    plot_figure6_lewm_vs_dinowm,
 )
 
 
@@ -165,7 +169,7 @@ def _discover_h2_conditions(
                 discovered[p.parent.name] = p
 
     if phase3_dir:
-        root = Path(phase3_dir)
+        root = _resolve_dir_path(phase3_dir)
         for sub in sorted(root.iterdir()):
             if sub.is_dir() and (sub / "steps.parquet").exists():
                 discovered.setdefault(sub.name, sub / "steps.parquet")
@@ -562,15 +566,147 @@ def run_phase5_mode(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_json_if_exists(path_arg: str | None, default_rel: str) -> dict[str, Any] | None:
+    p = _resolve_dir_path(path_arg or default_rel)
+    if p.exists() and p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    return None
+
+
+def run_phase6_mode(args: argparse.Namespace) -> int:
+    env_label = args.env_label or "pusht"
+    fig_slug = env_label.replace("/", "_").replace(":", "_")
+
+    if args.output_dir:
+        raw_out = Path(args.output_dir)
+        output_dir = raw_out if (raw_out.is_absolute() or raw_out.exists()) else (REPO_ROOT / raw_out)
+    else:
+        output_dir = REPO_ROOT / "outputs" / "phase6_dinowm" / "comparison"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    lewm_h1 = _load_json_if_exists(
+        args.lewm_h1_json, f"outputs/phase2_h1/{fig_slug}/h1_analysis/h1_summary.json"
+    )
+    lewm_h2 = _load_json_if_exists(
+        args.lewm_h2_json, f"outputs/phase3_h2/{fig_slug}/h2_analysis/h2_summary.json"
+    )
+    dinowm_h1 = _load_json_if_exists(
+        args.dinowm_h1_json, f"outputs/phase6_dinowm/{fig_slug}_clean/h1_analysis/h1_summary.json"
+    )
+    dinowm_h2 = _load_json_if_exists(
+        args.dinowm_h2_json, f"outputs/phase6_dinowm/{fig_slug}_h2/h2_analysis/h2_summary.json"
+    )
+
+    dino_clean_pq = _resolve_parquet_path(
+        args.dinowm_clean_parquet or f"outputs/phase6_dinowm/{fig_slug}_clean/steps.parquet"
+    )
+    dino_p3_dir = _resolve_dir_path(
+        args.dinowm_phase3_dir or f"outputs/phase6_dinowm/{fig_slug}_h2"
+    )
+
+    if dinowm_h1 is None and dino_clean_pq.exists():
+        dino_df = pd.read_parquet(dino_clean_pq)
+        if not dino_df.empty:
+            meta_p = dino_clean_pq.parent / "run_meta.json"
+            rmeta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else None
+            cal_s, test_s = _infer_cal_test_seeds(dino_df, rmeta, args.cal_seeds, args.test_seeds)
+            h1_out_dir = output_dir / "dinowm_h1"
+            h1_out_dir.mkdir(parents=True, exist_ok=True)
+            res_h1 = analyze_dataframe(
+                dino_df,
+                env_label=f"{env_label}_dinowm_noprop",
+                cal_seeds=cal_s,
+                test_seeds=test_s,
+                output_dir=h1_out_dir,
+                n_boot=args.n_boot,
+                boot_seed=args.boot_seed,
+                audit_signal=args.audit_signal,
+                audit_alpha=args.alpha,
+            )
+            dinowm_h1 = {"envs": {env_label: res_h1}}
+
+    if dinowm_h2 is None and dino_clean_pq.exists() and dino_p3_dir.exists():
+        dino_df = pd.read_parquet(dino_clean_pq)
+        cond_paths = _discover_h2_conditions([], str(dino_p3_dir))
+        if not dino_df.empty and cond_paths:
+            meta_p = dino_clean_pq.parent / "run_meta.json"
+            rmeta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else None
+            cal_s, clean_test_s = _infer_cal_test_seeds(
+                dino_df, rmeta, args.cal_seeds, args.clean_test_seeds or args.test_seeds
+            )
+            cal_df, test_df = split_cal_test_by_seeds(dino_df, cal_s, clean_test_s)
+            cond_dfs = {cname: pd.read_parquet(cp) for cname, cp in cond_paths.items()}
+            dinowm_h2 = evaluate_h2_suite(
+                cal_df,
+                test_df,
+                cond_dfs,
+                env_label=f"{env_label}_dinowm_noprop",
+                signals=H2_SIGNALS,
+                alphas=(0.05, 0.10),
+                n_boot=args.n_boot,
+                boot_seed=args.boot_seed,
+            )
+
+    if lewm_h1 is None and dinowm_h1 is None and lewm_h2 is None and dinowm_h2 is None:
+        raise FileNotFoundError("No Phase 6 LeWM or dinowm_noprop H1/H2 inputs found.")
+
+    compare = compare_models_h1_h2(
+        lewm_h1,
+        dinowm_h1,
+        lewm_h2,
+        dinowm_h2,
+        alpha=float(args.alpha),
+    )
+
+    h1_rows = compare["h1_rows"]
+    h2_rows = compare["h2_rows"]
+    h1_csv = output_dir / "table1_phase6_h1_compare.csv"
+    h1_md = output_dir / "table1_phase6_h1_compare.md"
+    h2_csv = output_dir / "ledger_c_phase6_h2_compare.csv"
+    h2_md = output_dir / "ledger_c_phase6_h2_compare.md"
+    fig6_path = plot_figure6_lewm_vs_dinowm(
+        compare,
+        output_dir / "figure6_lewm_vs_dinowm.png",
+        title_prefix=f"Phase 6: LeWM vs dinowm_noprop ({env_label})",
+    )
+    json_path = output_dir / "phase6_summary.json"
+
+    pd.DataFrame(h1_rows).to_csv(h1_csv, index=False)
+    pd.DataFrame(h2_rows).to_csv(h2_csv, index=False)
+    h1_md_text = format_phase6_h1_compare_markdown(h1_rows)
+    h2_md_text = format_phase6_h2_compare_markdown(h2_rows)
+    h1_md.write_text(h1_md_text, encoding="utf-8")
+    h2_md.write_text(h2_md_text, encoding="utf-8")
+
+    payload = {
+        "mode": "phase6",
+        "env_label": env_label,
+        "alpha": float(args.alpha),
+        "figure6_path": str(fig6_path),
+        "comparison": compare,
+        "dinowm_h1": dinowm_h1,
+        "dinowm_h2": dinowm_h2,
+    }
+    json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print(f"[analyze_results:phase6] Wrote {json_path}, {h1_md}, {h2_md}, {fig6_path}")
+    print("=== PHASE 6 H1 COMPARISON ===")
+    print(h1_md_text, flush=True)
+    if h2_rows:
+        print("=== PHASE 6 H2 COMPARISON ===")
+        print(h2_md_text, flush=True)
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Analyze Phase 2 H1 / Phase 3 H2 / Phase 4 H3 / Phase 5 Parquet telemetry."
+        description="Analyze Phase 2 H1 / Phase 3 H2 / Phase 4 H3 / Phase 5 / Phase 6 Parquet telemetry."
     )
     parser.add_argument(
         "--mode",
-        choices=["h1", "h2", "h3", "phase5"],
+        choices=["h1", "h2", "h3", "phase5", "phase6"],
         default="h1",
-        help="Analysis mode: h1, h2, h3, or phase5.",
+        help="Analysis mode: h1, h2, h3, phase5, or phase6.",
     )
     parser.add_argument(
         "--parquet",
@@ -620,6 +756,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Directory containing Phase 5 live runs (<regime>/<cond>/steps.parquet).",
     )
+    parser.add_argument("--lewm-h1-json", default=None, help="Phase 2 LeWM h1_summary.json.")
+    parser.add_argument("--dinowm-h1-json", default=None, help="Phase 6 dinowm_noprop h1_summary.json.")
+    parser.add_argument("--lewm-h2-json", default=None, help="Phase 3 LeWM h2_summary.json.")
+    parser.add_argument("--dinowm-h2-json", default=None, help="Phase 6 dinowm_noprop h2_summary.json.")
+    parser.add_argument("--dinowm-clean-parquet", default=None, help="Phase 6 dinowm_noprop clean steps.parquet.")
+    parser.add_argument("--dinowm-phase3-dir", default=None, help="Phase 6 dinowm_noprop H2 distractor directory.")
     parser.add_argument(
         "--target-budget-ratio",
         type=float,
@@ -643,6 +785,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_h3_mode(args)
     if args.mode == "phase5":
         return run_phase5_mode(args)
+    if args.mode == "phase6":
+        return run_phase6_mode(args)
     if not args.parquet:
         raise ValueError("--parquet is required when --mode h1.")
     pq_path = _resolve_parquet_path(args.parquet)

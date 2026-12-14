@@ -1762,4 +1762,143 @@ def evaluate_phase5_live_fixes(
     return {"regimes": regimes_out, "rows": rows}
 
 
+# ---------------------------------------------------------------------------
+# Phase 6: DINO-WM (dinowm_noprop) vs LeWM Side-by-Side H1 & H2 Comparison
+# ---------------------------------------------------------------------------
+
+
+def _unwrap_h1_signals(h1_summary: dict[str, Any] | None) -> dict[str, Any]:
+    if not h1_summary:
+        return {}
+    if "envs" in h1_summary and isinstance(h1_summary["envs"], dict) and h1_summary["envs"]:
+        env_entry = h1_summary["envs"].get("pusht") or next(iter(h1_summary["envs"].values()))
+        return dict(env_entry.get("h1", {}).get("signals", {}))
+    if "h1" in h1_summary and isinstance(h1_summary["h1"], dict):
+        return dict(h1_summary["h1"].get("signals", {}))
+    return dict(h1_summary.get("signals", {}))
+
+
+def _unwrap_h2_results(h2_summary: dict[str, Any] | None) -> dict[str, Any]:
+    if not h2_summary:
+        return {}
+    if "results" in h2_summary and isinstance(h2_summary["results"], dict):
+        return dict(h2_summary["results"])
+    return dict(h2_summary)
+
+
+def compare_models_h1_h2(
+    lewm_h1_summary: dict[str, Any] | None,
+    dinowm_h1_summary: dict[str, Any] | None,
+    lewm_h2_summary: dict[str, Any] | None,
+    dinowm_h2_summary: dict[str, Any] | None,
+    *,
+    alpha: float = 0.05,
+    h2_signals: tuple[str, ...] = H2_SIGNALS,
+) -> dict[str, Any]:
+    """Build side-by-side H1 & H2 comparison tables for LeWM vs ``dinowm_noprop``."""
+    akey = f"alpha_{float(alpha):.2f}"
+    l_h1 = _unwrap_h1_signals(lewm_h1_summary)
+    d_h1 = _unwrap_h1_signals(dinowm_h1_summary)
+
+    ordered_h1 = list(dict.fromkeys([*PRIMARY_H1_SIGNALS, *l_h1.keys(), *d_h1.keys()]))
+    h1_rows: list[dict[str, Any]] = []
+    for sig in ordered_h1:
+        if sig not in l_h1 and sig not in d_h1:
+            continue
+        ls = l_h1.get(sig, {})
+        ds = d_h1.get(sig, {})
+        lg = ls.get("global_cp", {}).get(akey, {})
+        dg = ds.get("global_cp", {}).get(akey, {})
+        lt = ls.get("time_varying_cp", {}).get(akey, {})
+        dt = ds.get("time_varying_cp", {}).get(akey, {})
+        l_au = float(lg.get("auroc", float("nan")))
+        d_au = float(dg.get("auroc", float("nan")))
+        h1_rows.append(
+            {
+                "signal": sig,
+                "lewm_n_test": int(ls.get("n_test_episodes", 0)) if ls else 0,
+                "dinowm_n_test": int(ds.get("n_test_episodes", 0)) if ds else 0,
+                "lewm_global_auroc": l_au,
+                "dinowm_global_auroc": d_au,
+                "delta_auroc": (d_au - l_au) if (np.isfinite(l_au) and np.isfinite(d_au)) else float("nan"),
+                "lewm_global_auprc": float(lg.get("auprc", float("nan"))),
+                "dinowm_global_auprc": float(dg.get("auprc", float("nan"))),
+                "lewm_global_tpr": float(lg.get("tpr", float("nan"))),
+                "dinowm_global_tpr": float(dg.get("tpr", float("nan"))),
+                "lewm_global_fpr": float(lg.get("fpr", float("nan"))),
+                "dinowm_global_fpr": float(dg.get("fpr", float("nan"))),
+                "lewm_tv_tpr": float(lt.get("tpr", float("nan"))),
+                "dinowm_tv_tpr": float(dt.get("tpr", float("nan"))),
+                "lewm_tv_fpr": float(lt.get("fpr", float("nan"))),
+                "dinowm_tv_fpr": float(dt.get("fpr", float("nan"))),
+                "lewm_twa": float(lg.get("twa", float("nan"))),
+                "dinowm_twa": float(dg.get("twa", float("nan"))),
+            }
+        )
+
+    l_h2 = _unwrap_h2_results(lewm_h2_summary)
+    d_h2 = _unwrap_h2_results(dinowm_h2_summary)
+    l_conds = l_h2.get("conditions", {}) if isinstance(l_h2.get("conditions"), dict) else {}
+    d_conds = d_h2.get("conditions", {}) if isinstance(d_h2.get("conditions"), dict) else {}
+    all_conds = list(dict.fromkeys([*d_conds.keys(), *l_conds.keys()]))
+
+    h2_rows: list[dict[str, Any]] = []
+    for cond in all_conds:
+        lc = l_conds.get(cond, {})
+        dc = d_conds.get(cond, {})
+        l_sr = float(lc.get("plan_sr_pct", float("nan")))
+        d_sr = float(dc.get("plan_sr_pct", float("nan")))
+        l_sigs = lc.get("signals", {})
+        d_sigs = dc.get("signals", {})
+        sig_order = list(dict.fromkeys([*h2_signals, *l_sigs.keys(), *d_sigs.keys()]))
+        for sig in sig_order:
+            if sig not in l_sigs and sig not in d_sigs:
+                continue
+            lg = l_sigs.get(sig, {}).get("global_cp", {}).get(akey, {})
+            dg = d_sigs.get(sig, {}).get("global_cp", {}).get(akey, {})
+            l_au = float(lg.get("auroc", float("nan")))
+            d_au = float(dg.get("auroc", float("nan")))
+            l_bfpr = float(lg.get("benign_ood_fpr", float("nan")))
+            d_bfpr = float(dg.get("benign_ood_fpr", float("nan")))
+            h2_rows.append(
+                {
+                    "condition": cond,
+                    "signal": sig,
+                    "lewm_sr_pct": l_sr,
+                    "dinowm_sr_pct": d_sr,
+                    "delta_sr_pp": (d_sr - l_sr) if (np.isfinite(l_sr) and np.isfinite(d_sr)) else float("nan"),
+                    "lewm_sr_drop_pp": float(lc.get("sr_drop_pp", float("nan"))),
+                    "dinowm_sr_drop_pp": float(dc.get("sr_drop_pp", float("nan"))),
+                    "lewm_auroc": l_au,
+                    "dinowm_auroc": d_au,
+                    "delta_auroc": (d_au - l_au) if (np.isfinite(l_au) and np.isfinite(d_au)) else float("nan"),
+                    "lewm_tpr": float(lg.get("tpr", float("nan"))),
+                    "dinowm_tpr": float(dg.get("tpr", float("nan"))),
+                    "lewm_benign_ood_fpr": l_bfpr,
+                    "dinowm_benign_ood_fpr": d_bfpr,
+                    "delta_benign_ood_fpr": (d_bfpr - l_bfpr) if (np.isfinite(l_bfpr) and np.isfinite(d_bfpr)) else float("nan"),
+                    "lewm_precision": float(lg.get("precision", float("nan"))),
+                    "dinowm_precision": float(dg.get("precision", float("nan"))),
+                    "lewm_twa": float(lg.get("twa", float("nan"))),
+                    "dinowm_twa": float(dg.get("twa", float("nan"))),
+                }
+            )
+
+    l_clean_sr = float(l_h2.get("clean_reference", {}).get("plan_sr_pct", float("nan")))
+    d_clean_sr = float(d_h2.get("clean_reference", {}).get("plan_sr_pct", float("nan")))
+    if not np.isfinite(l_clean_sr) and l_conds:
+        l_clean_sr = float(next(iter(l_conds.values())).get("clean_sr_pct", float("nan")))
+    if not np.isfinite(d_clean_sr) and d_conds:
+        d_clean_sr = float(next(iter(d_conds.values())).get("clean_sr_pct", float("nan")))
+
+    return {
+        "models": ["lewm", "dinowm_noprop"],
+        "alpha": float(alpha),
+        "clean_sr_pct": {"lewm": l_clean_sr, "dinowm_noprop": d_clean_sr},
+        "h1_rows": h1_rows,
+        "h2_rows": h2_rows,
+    }
+
+
+
 

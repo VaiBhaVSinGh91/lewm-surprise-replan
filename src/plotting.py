@@ -745,4 +745,139 @@ def plot_figure5_fixes(
     return out
 
 
+def format_phase6_h1_compare_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Phase 6 H1 side-by-side comparison (LeWM vs dinowm_noprop) as Markdown."""
+    header = (
+        "| Signal | LeWM AUROC | DINO-WM AUROC | ΔAUROC | LeWM TPR | DINO-WM TPR | "
+        "LeWM FPR | DINO-WM FPR | LeWM TWA | DINO-WM TWA |\n"
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        lines.append(
+            f"| `{r['signal']}` | {_fmt_num(r['lewm_global_auroc'], 3)} | "
+            f"{_fmt_num(r['dinowm_global_auroc'], 3)} | {_fmt_num(r['delta_auroc'], 3)} | "
+            f"{_fmt_num(r['lewm_global_tpr'], 3)} | {_fmt_num(r['dinowm_global_tpr'], 3)} | "
+            f"{_fmt_num(r['lewm_global_fpr'], 3)} | {_fmt_num(r['dinowm_global_fpr'], 3)} | "
+            f"{_fmt_num(r['lewm_twa'], 3)} | {_fmt_num(r['dinowm_twa'], 3)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def format_phase6_h2_compare_markdown(rows: list[dict[str, Any]]) -> str:
+    """Format Phase 6 H2 side-by-side comparison (LeWM vs dinowm_noprop) as Markdown."""
+    header = (
+        "| Condition | Signal | LeWM SR (%) | DINO-WM SR (%) | LeWM AUROC | DINO-WM AUROC | "
+        "ΔAUROC | LeWM Benign FPR | DINO-WM Benign FPR | ΔFPR |\n"
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"
+    )
+    lines = [header]
+    for r in rows:
+        lines.append(
+            f"| {r['condition']} | `{r['signal']}` | "
+            f"{_fmt_num(r['lewm_sr_pct'], 1)} | {_fmt_num(r['dinowm_sr_pct'], 1)} | "
+            f"{_fmt_num(r['lewm_auroc'], 3)} | {_fmt_num(r['dinowm_auroc'], 3)} | "
+            f"{_fmt_num(r['delta_auroc'], 3)} | {_fmt_num(r['lewm_benign_ood_fpr'], 3)} | "
+            f"{_fmt_num(r['dinowm_benign_ood_fpr'], 3)} | {_fmt_num(r['delta_benign_ood_fpr'], 3)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def plot_figure6_lewm_vs_dinowm(
+    compare_summary: dict[str, Any],
+    out_path: str | Path,
+    *,
+    title_prefix: str = "Phase 6: LeWM vs DINO-WM (dinowm_noprop) on Push-T",
+) -> Path:
+    """Render Figure 6: H1 AUROC, H2 Plan SR, and H2 Failure AUROC / Benign-OOD FPR comparison."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(1, 3, figsize=(17.5, 5.2), dpi=160)
+    ax_h1, ax_sr, ax_h2 = axes
+
+    h1_rows = compare_summary.get("h1_rows", [])
+    h2_rows = compare_summary.get("h2_rows", [])
+    clean_sr = compare_summary.get("clean_sr_pct", {})
+
+    # Panel 1: H1 Global AUROC
+    h1_focus = ["s_1step", "s_plan_norm", "s_cos", "r_t", "elite_std", "goal_cost"]
+    h1_present = [r for r in h1_rows if r["signal"] in h1_focus] or h1_rows[:6]
+    if h1_present:
+        xs = np.arange(len(h1_present))
+        l_vals = [float(r["lewm_global_auroc"]) if np.isfinite(r["lewm_global_auroc"]) else 0.0 for r in h1_present]
+        d_vals = [float(r["dinowm_global_auroc"]) if np.isfinite(r["dinowm_global_auroc"]) else 0.0 for r in h1_present]
+        ax_h1.bar(xs - 0.18, l_vals, width=0.35, color="#4c72b0", label="LeWM")
+        ax_h1.bar(xs + 0.18, d_vals, width=0.35, color="#dd8452", label="dinowm_noprop")
+        ax_h1.axhline(0.5, color="#888888", ls=":", lw=1.0)
+        ax_h1.set_xticks(xs)
+        ax_h1.set_xticklabels([r["signal"] for r in h1_present], rotation=28, ha="right", fontsize=8.5)
+        ax_h1.set_ylim(0, 1.05)
+        ax_h1.set_ylabel("Clean Failure AUROC")
+        ax_h1.set_title("H1 Clean Failure Detection")
+        ax_h1.grid(axis="y", alpha=0.25)
+        ax_h1.legend(fontsize=8)
+    else:
+        ax_h1.text(0.5, 0.5, "No H1 data", ha="center", va="center")
+
+    # Panel 2: Plan SR (%) across Clean & Distracted Conditions
+    df_h2 = pd.DataFrame(h2_rows) if h2_rows else pd.DataFrame()
+    conds_sr: list[tuple[str, float, float]] = []
+    l_cl = float(clean_sr.get("lewm", float("nan")))
+    d_cl = float(clean_sr.get("dinowm_noprop", float("nan")))
+    if np.isfinite(l_cl) or np.isfinite(d_cl):
+        conds_sr.append(("clean", l_cl, d_cl))
+    if not df_h2.empty:
+        for cond, sub in df_h2.groupby("condition", sort=False):
+            conds_sr.append(
+                (str(cond), float(sub["lewm_sr_pct"].iloc[0]), float(sub["dinowm_sr_pct"].iloc[0]))
+            )
+    if conds_sr:
+        xs2 = np.arange(len(conds_sr))
+        l_srs = [v[1] if np.isfinite(v[1]) else 0.0 for v in conds_sr]
+        d_srs = [v[2] if np.isfinite(v[2]) else 0.0 for v in conds_sr]
+        ax_sr.bar(xs2 - 0.18, l_srs, width=0.35, color="#4c72b0", label="LeWM")
+        ax_sr.bar(xs2 + 0.18, d_srs, width=0.35, color="#dd8452", label="dinowm_noprop")
+        ax_sr.set_xticks(xs2)
+        ax_sr.set_xticklabels([v[0] for v in conds_sr], rotation=28, ha="right", fontsize=8)
+        ax_sr.set_ylim(0, 105)
+        ax_sr.set_ylabel("Plan Success Rate (%)")
+        ax_sr.set_title("Planning SR: Clean vs Distractors")
+        ax_sr.grid(axis="y", alpha=0.25)
+        ax_sr.legend(fontsize=8)
+    else:
+        ax_sr.text(0.5, 0.5, "No H2 SR data", ha="center", va="center")
+
+    # Panel 3: H2 AUROC & Benign-OOD FPR for primary surprise (s_1step) across distractors
+    if not df_h2.empty:
+        pref_sig = "s_1step" if "s_1step" in set(df_h2["signal"]) else str(df_h2["signal"].iloc[0])
+        sub = df_h2[df_h2["signal"] == pref_sig]
+        xs3 = np.arange(len(sub))
+        w = 0.2
+        l_au = np.nan_to_num(sub["lewm_auroc"].to_numpy(dtype=np.float64), nan=0.0)
+        d_au = np.nan_to_num(sub["dinowm_auroc"].to_numpy(dtype=np.float64), nan=0.0)
+        l_fp = np.nan_to_num(sub["lewm_benign_ood_fpr"].to_numpy(dtype=np.float64), nan=0.0)
+        d_fp = np.nan_to_num(sub["dinowm_benign_ood_fpr"].to_numpy(dtype=np.float64), nan=0.0)
+        ax_h2.bar(xs3 - 1.5 * w, l_au, width=w, color="#4c72b0", label="LeWM AUROC")
+        ax_h2.bar(xs3 - 0.5 * w, d_au, width=w, color="#dd8452", label="DINO-WM AUROC")
+        ax_h2.bar(xs3 + 0.5 * w, l_fp, width=w, color="#8da0cb", hatch="//", label="LeWM Benign FPR")
+        ax_h2.bar(xs3 + 1.5 * w, d_fp, width=w, color="#fc8d62", hatch="//", label="DINO-WM Benign FPR")
+        ax_h2.set_xticks(xs3)
+        ax_h2.set_xticklabels(sub["condition"].tolist(), rotation=28, ha="right", fontsize=8)
+        ax_h2.set_ylim(0, 1.05)
+        ax_h2.set_ylabel("Score / Rate")
+        ax_h2.set_title(f"H2 {pref_sig}: AUROC & Benign-OOD FPR")
+        ax_h2.grid(axis="y", alpha=0.25)
+        ax_h2.legend(fontsize=7)
+    else:
+        ax_h2.text(0.5, 0.5, "No H2 distraction data", ha="center", va="center")
+
+    fig.suptitle(title_prefix, fontsize=12.5, y=1.02)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+
 
