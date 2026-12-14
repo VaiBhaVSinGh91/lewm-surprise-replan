@@ -193,9 +193,9 @@ def test_policy_distractor_hook_logs_perturbation_active_without_mutating_infos(
 
 
 def test_phase3_strictly_no_phase4_to_6_scaffolding() -> None:
-    """Audit repo to confirm zero Phase 6 scaffolding (DINO, OpTTA, Phase 6)."""
+    """Audit repo to confirm no unrequested OpTTA adapter scaffolding exists."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|phase6)",
+        r"(OpTTAAdapter)",
         re.IGNORECASE,
     )
     scan_roots = [

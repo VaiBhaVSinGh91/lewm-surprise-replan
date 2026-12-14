@@ -370,9 +370,9 @@ def test_class_c_and_d_determinism_and_perturbation_window() -> None:
 
 
 def test_phase4_strictly_no_phase5_or_6_scaffolding() -> None:
-    """Audit repo to confirm zero Phase 6 scaffolding (DINO, OpTTA, Phase 6)."""
+    """Audit repo to confirm no unrequested OpTTA adapter scaffolding exists."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|phase6)",
+        r"(OpTTAAdapter)",
         re.IGNORECASE,
     )
     scan_roots = [

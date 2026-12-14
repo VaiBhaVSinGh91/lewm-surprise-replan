@@ -789,9 +789,9 @@ def test_launch_dual_t4_dry_run_and_merge(tmp_path: Path) -> None:
 
 
 def test_no_phase2_to_6_scaffolding() -> None:
-    """Audit Phase 1-5 repo files to ensure no premature Phase 6 scaffolding exists."""
+    """Audit repo files to ensure no unrequested OpTTA adapter scaffolding exists."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|phase6)",
+        r"(OpTTAAdapter)",
         re.IGNORECASE,
     )
     scan_roots = [

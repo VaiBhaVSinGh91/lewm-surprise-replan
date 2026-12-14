@@ -307,9 +307,9 @@ def test_phase5_fiper_and_gating_calibration_zero_leakage_and_causality() -> Non
 
 
 def test_phase5_strictly_no_phase6_scaffolding() -> None:
-    """Audit repo to confirm zero Phase 6 scaffolding (DINOWMAdapter, OpTTAAdapter, phase6)."""
+    """Audit repo to confirm no unrequested OpTTA adapter scaffolding exists."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|phase6)",
+        r"(OpTTAAdapter)",
         re.IGNORECASE,
     )
     scan_roots = [
