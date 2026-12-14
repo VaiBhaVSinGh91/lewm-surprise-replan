@@ -71,6 +71,18 @@ class WorldModelAdapter(ABC):
     ) -> dict[str, Any]:
         """Run CEM planning and return solver outputs plus rollout predictions."""
 
+    def predict_remaining_cost(
+        self,
+        z_hist: torch.Tensor,
+        a_hist: torch.Tensor,
+        remaining_actions: torch.Tensor,
+        z_goal: torch.Tensor,
+    ) -> tuple[torch.Tensor, int]:
+        """Roll forward ``remaining_actions`` from ``z_hist[:, -1]`` and return terminal goal MSE."""
+        raise NotImplementedError(
+            f'{type(self).__name__} does not implement predict_remaining_cost'
+        )
+
 
 class LeWMAdapter(WorldModelAdapter):
     """Adapter for ``stable_worldmodel.wm.lewm.LeWM`` (and compatible JEPA models)."""
@@ -206,3 +218,66 @@ class LeWMAdapter(WorldModelAdapter):
             outputs['z_hat_plan'] = pred_emb[:, h_init:, :]
 
         return outputs
+
+    @torch.no_grad()
+    def predict_remaining_cost(
+        self,
+        z_hist: torch.Tensor,
+        a_hist: torch.Tensor,
+        remaining_actions: torch.Tensor,
+        z_goal: torch.Tensor,
+    ) -> tuple[torch.Tensor, int]:
+        """Single batched predictor rollout from ``z_t`` over ``remaining_actions``.
+
+        Args:
+            z_hist: Context latent sequence ``(B, T_z, D)`` ending at current ``z_t``.
+            a_hist: Past macro-action blocks ``(B, T_a, A_blk)`` executed prior to ``z_t``.
+            remaining_actions: Remaining planned macro-action blocks ``(B, M, A_blk)``.
+            z_goal: Goal latent embedding ``(B, D)`` (or ``(D,)``).
+
+        Returns:
+            Tuple ``(j_reeval, pred_passes)`` where ``j_reeval`` has shape ``(B,)``
+            giving ``latent_distance(z_terminal, z_goal) ** 2`` (matching
+            ``LeWM.criterion``) and ``pred_passes == B * M``.
+        """
+        self._ensure_eval()
+        if z_hist.ndim == 2:
+            z_hist = z_hist.unsqueeze(1)
+        if remaining_actions.ndim == 2:
+            remaining_actions = remaining_actions.unsqueeze(1)
+        if z_goal.ndim == 1:
+            z_goal = z_goal.unsqueeze(0).expand(z_hist.shape[0], -1)
+
+        bsz = z_hist.shape[0]
+        n_rem = remaining_actions.shape[1]
+        if n_rem == 0:
+            z_last = z_hist[:, -1, :].float().cpu()
+            j_reeval = self.latent_distance(z_last, z_goal.float().cpu()).pow(2)
+            return j_reeval, 0
+
+        # Align the last n_past context frames before z_t with their executed actions.
+        max_past = max(0, min(self.history_size - 1, z_hist.shape[1] - 1, a_hist.shape[1]))
+        z_ctx = z_hist[:, -(max_past + 1) :].to(self.device).float()
+        if max_past > 0:
+            a_past = a_hist[:, -max_past:].to(self.device).float()
+            act_seq = torch.cat(
+                [a_past, remaining_actions.to(self.device).float()], dim=1
+            )
+        else:
+            act_seq = remaining_actions.to(self.device).float()
+
+        with self._autocast_ctx():
+            act_emb = self.model.action_encoder(act_seq)
+            z_list = list(z_ctx.unbind(dim=1))
+            n_ctx = len(z_list)
+            for m in range(n_rem):
+                end = n_ctx + m
+                lo = max(0, end - self.history_size)
+                z_win = torch.stack(z_list[lo:end], dim=1)
+                a_win = act_emb[:, lo:end]
+                z_next = self.model.predict(z_win, a_win)[:, -1].float()
+                z_list.append(z_next)
+
+        z_terminal = z_list[-1].detach().float().cpu()
+        j_reeval = self.latent_distance(z_terminal, z_goal.float().cpu()).pow(2)
+        return j_reeval, int(bsz * n_rem)

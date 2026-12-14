@@ -50,6 +50,8 @@ from src.triggers import (
     AdaRePTrigger,
     FixedIntervalTrigger,
     FixedSurpriseTrigger,
+    GatedSurpriseTrigger,
+    MedianSubSurpriseTrigger,
     PlannerCostTrigger,
     RandomMatchedTrigger,
     TriggerStrategy,
@@ -105,5 +107,7 @@ __all__ = [
     'PlannerCostTrigger',
     'FixedSurpriseTrigger',
     'AdaRePTrigger',
+    'MedianSubSurpriseTrigger',
+    'GatedSurpriseTrigger',
     'build_trigger',
 ]

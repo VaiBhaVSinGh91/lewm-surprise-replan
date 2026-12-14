@@ -1,0 +1,126 @@
+experiment: phase5_fixes
+dtype: float16
+num_envs: 4
+output_dir: outputs/phase5_fixes
+
+plan_config:
+  horizon: 5
+  receding_horizon: 5
+  history_len: 1
+  action_block: 5
+  warm_start: true
+
+solver:
+  batch_size: 1
+  num_samples: 300
+  var_scale: 1.0
+  n_steps: 30
+  topk: 30
+
+eval:
+  eval_budget: 50
+  max_episode_steps: 100
+  img_size: 224
+
+validation_calibration:
+  env_name: swm/PushT-v1
+  val_seeds: "200-219"
+  class_b_moderate:
+    s_1step_t10_p50: 7.78
+    s_med_sub_t15_p50: -1.00
+    prog_stall_t10_p50: -0.85
+    median_sub_4_5_sr: 0.10
+    median_sub_4_5_cem: 2.60
+    gated_s7_prog0_5_sr: 0.15
+    gated_s7_prog0_5_cem: 2.45
+  class_d_severe:
+    s_1step_t10_p50: 9.74
+    s_med_sub_t10_p50: 7.10
+    j_delta_t10_p50: 78.12
+    median_sub_4_5_sr: 0.05
+    median_sub_4_5_cem: 2.80
+    gated_s7_prog0_5_sr: 0.10
+    gated_s7_prog0_5_cem: 2.60
+    gated_s7_reeval80_sr: 0.15
+    gated_s7_reeval80_cem: 2.60
+    gated_med3_5_prog0_5_sr: 0.15
+    gated_med3_5_prog0_5_cem: 2.40
+
+adarep_params:
+  alpha_delta: 0.06
+  alpha_L: 0.03
+  ema_beta: 0.5
+  gamma: 1.0e-6
+  k_max: 5
+  deviation_signal: s_1step
+
+regimes:
+  - name: class_c
+    distractor: class_c
+    severity: severe
+    description: "PushT block_nudge 55px + 0.45rad at t=10"
+  - name: class_d
+    distractor: class_d
+    severity: severe
+    visual_severity: moderate
+    description: "Class C severe block_nudge at t=10 + Class B moderate patch t=10..24"
+
+triggers:
+  gated_median_progress:
+    kind: gated_surprise
+    gate_mode: median_sub_and_goal_progress
+    window: 3
+    k_max: 5
+    surprise_threshold: 3.5
+    gate_threshold: 0.5
+    confirm_param: [3.5, 0.5]
+  gated_reeval:
+    kind: gated_surprise
+    gate_mode: reeval_cost
+    k_max: 5
+    surprise_threshold: 7.0
+    gate_threshold: 80.0
+    confirm_param: [7.0, 80.0]
+  median_sub:
+    kind: median_sub
+    window: 3
+    signal: s_1step
+    k_max: 5
+    confirm_param: 4.5
+  gated_goal_progress:
+    kind: gated_surprise
+    gate_mode: goal_progress
+    k_max: 5
+    surprise_threshold: 7.0
+    gate_threshold: 0.5
+    confirm_param: [7.0, 0.5]
+  fixed_k:
+    kind: fixed_k
+    k_max: 5
+    confirm_param: 5
+  fixed_surprise:
+    kind: fixed_surprise
+    signal: s_1step
+    k_max: 5
+    confirm_param: 7.0
+  adarep:
+    kind: adarep
+    k_max: 5
+    alpha_delta: 0.06
+    alpha_L: 0.03
+    ema_beta: 0.5
+    gamma: 1.0e-6
+    deviation_signal: s_1step
+    confirm_param: 11.0
+
+tasks:
+  pusht:
+    env_name: swm/PushT-v1
+    confirm_seeds: "100-199"
+    val_seeds: "200-219"
+    confirm_regimes: ["class_c", "class_d"]
+    top_triggers: ["gated_median_progress", "gated_reeval"]
+    reference_phase4_triggers: ["fixed_k", "fixed_surprise", "adarep"]
+    eval_budget: 50
+    goal_offset_steps: 25
+    eval_goal_mode: online_pusht_near_block

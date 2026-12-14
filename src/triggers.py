@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import Sequence
 from typing import Any
 
@@ -284,6 +285,206 @@ class AdaRePTrigger(TriggerStrategy):
         return bool(float(dev) > eps_t)
 
 
+class MedianSubSurpriseTrigger(TriggerStrategy):
+    """Strictly causal median-subtracted surprise trigger (Phase 5).
+
+    Computes ``s_med_sub = s_t - median(s_{max(1, t-w):t-1})`` using only past
+    macro-steps for the current episode. When fewer than 1 prior macro-step
+    exists, falls back to ``0.0`` (no surprise spike) while still respecting
+    ``k_max``.
+    """
+
+    def __init__(
+        self,
+        threshold: float,
+        window: int = 3,
+        signal: str = 's_1step',
+        k_max: int = 5,
+    ) -> None:
+        if int(window) < 1:
+            raise ValueError(f'window must be >= 1, got {window}')
+        if signal not in ('s_1step', 's_plan_raw'):
+            raise ValueError(
+                f"signal must be 's_1step' or 's_plan_raw', got {signal!r}"
+            )
+        self.threshold = float(threshold)
+        self.window = int(window)
+        self.signal = str(signal)
+        super().__init__(
+            name=f'median_sub_w{self.window}_{self.threshold:.4g}',
+            k_max=k_max,
+        )
+        self._history: dict[int, deque[float]] = {}
+        self.last_score: dict[int, float] = {}
+
+    def reset_env(
+        self, env_idx: int, episode_seed: int | None = None
+    ) -> None:
+        idx = int(env_idx)
+        self._history.pop(idx, None)
+        self.last_score.pop(idx, None)
+
+    def should_replan(
+        self,
+        env_idx: int,
+        *,
+        plan_age: int,
+        step_idx: int,
+        macro_step: int,
+        signals: dict[str, float],
+    ) -> bool:
+        idx = int(env_idx)
+        hist = self._history.setdefault(idx, deque(maxlen=self.window))
+        raw = signals.get(self.signal, float('nan'))
+        raw_ok = raw is not None and not math.isnan(float(raw))
+
+        if not raw_ok:
+            score = float('nan')
+            should_fire = False
+        elif len(hist) < 1:
+            score = 0.0
+            should_fire = False
+            hist.append(float(raw))
+        else:
+            baseline = float(np.median(np.asarray(hist, dtype=np.float64)))
+            score = float(raw) - baseline
+            should_fire = bool(score > self.threshold)
+            hist.append(float(raw))
+
+        self.last_score[idx] = score
+        if int(plan_age) >= self.k_max:
+            return True
+        return should_fire
+
+
+class GatedSurpriseTrigger(TriggerStrategy):
+    """AND-gated surprise trigger verifying goal-progress or re-eval cost (Phase 5).
+
+    Supports three causal ``gate_mode`` variants:
+      - ``'goal_progress'``: ``(s_1step > surprise_threshold) & ((z_to_goal_dist - z_hat_to_goal_dist) > gate_threshold)``
+      - ``'reeval_cost'``: ``(s_1step > surprise_threshold) & ((j_reeval - last_goal_cost) > gate_threshold)``
+      - ``'median_sub_and_goal_progress'``: ``(s_med_sub > surprise_threshold) & ((z_to_goal_dist - z_hat_to_goal_dist) > gate_threshold)``
+    """
+
+    VALID_MODES = (
+        'goal_progress',
+        'reeval_cost',
+        'median_sub_and_goal_progress',
+    )
+
+    def __init__(
+        self,
+        surprise_threshold: float,
+        gate_threshold: float,
+        gate_mode: str = 'goal_progress',
+        window: int = 3,
+        k_max: int = 5,
+    ) -> None:
+        if gate_mode not in self.VALID_MODES:
+            raise ValueError(
+                f'gate_mode must be one of {self.VALID_MODES}, got {gate_mode!r}'
+            )
+        if int(window) < 1:
+            raise ValueError(f'window must be >= 1, got {window}')
+        self.surprise_threshold = float(surprise_threshold)
+        self.gate_threshold = float(gate_threshold)
+        self.gate_mode = str(gate_mode)
+        self.window = int(window)
+        super().__init__(
+            name=f'gated_{self.gate_mode}_{self.surprise_threshold:.4g}_{self.gate_threshold:.4g}',
+            k_max=k_max,
+        )
+        self._history: dict[int, deque[float]] = {}
+        self.last_surprise: dict[int, float] = {}
+        self.last_gate: dict[int, float] = {}
+
+    def reset_env(
+        self, env_idx: int, episode_seed: int | None = None
+    ) -> None:
+        idx = int(env_idx)
+        self._history.pop(idx, None)
+        self.last_surprise.pop(idx, None)
+        self.last_gate.pop(idx, None)
+
+    def wants_reeval(self, plan_age: int, signals: dict[str, float]) -> bool:
+        """Return True iff ``reeval_cost`` gate needs a 1-rollout ``predict_remaining_cost`` check."""
+        if self.gate_mode != 'reeval_cost' or int(plan_age) >= self.k_max:
+            return False
+        s_val = signals.get('s_1step', float('nan'))
+        if s_val is None or math.isnan(float(s_val)):
+            return False
+        return bool(float(s_val) > self.surprise_threshold)
+
+    def should_replan(
+        self,
+        env_idx: int,
+        *,
+        plan_age: int,
+        step_idx: int,
+        macro_step: int,
+        signals: dict[str, float],
+    ) -> bool:
+        idx = int(env_idx)
+        s_raw = signals.get('s_1step', float('nan'))
+        s_ok = s_raw is not None and not math.isnan(float(s_raw))
+
+        if self.gate_mode == 'median_sub_and_goal_progress':
+            hist = self._history.setdefault(idx, deque(maxlen=self.window))
+            if not s_ok:
+                s_score = float('nan')
+                has_baseline = False
+            elif len(hist) < 1:
+                s_score = 0.0
+                has_baseline = False
+                hist.append(float(s_raw))
+            else:
+                baseline = float(np.median(np.asarray(hist, dtype=np.float64)))
+                s_score = float(s_raw) - baseline
+                has_baseline = True
+                hist.append(float(s_raw))
+        else:
+            s_score = float(s_raw) if s_ok else float('nan')
+            has_baseline = True
+
+        if self.gate_mode in ('goal_progress', 'median_sub_and_goal_progress'):
+            z_g = signals.get('z_to_goal_dist', float('nan'))
+            z_hat_g = signals.get('z_hat_to_goal_dist', float('nan'))
+            if (
+                z_g is not None
+                and z_hat_g is not None
+                and not math.isnan(float(z_g))
+                and not math.isnan(float(z_hat_g))
+            ):
+                g_score = float(z_g) - float(z_hat_g)
+            else:
+                g_score = float('nan')
+        else:  # 'reeval_cost'
+            j_reeval = signals.get('j_reeval', float('nan'))
+            j_prev = signals.get(
+                'last_goal_cost', signals.get('goal_cost', float('nan'))
+            )
+            if (
+                j_reeval is not None
+                and j_prev is not None
+                and not math.isnan(float(j_reeval))
+                and not math.isnan(float(j_prev))
+            ):
+                g_score = float(j_reeval) - float(j_prev)
+            else:
+                g_score = float('nan')
+
+        self.last_surprise[idx] = s_score
+        self.last_gate[idx] = g_score
+
+        if int(plan_age) >= self.k_max:
+            return True
+        if not has_baseline or math.isnan(s_score) or math.isnan(g_score):
+            return False
+        return bool(
+            s_score > self.surprise_threshold and g_score > self.gate_threshold
+        )
+
+
 def build_trigger(
     kind: str | None,
     param: Any = None,
@@ -328,5 +529,34 @@ def build_trigger(
             gamma=float(kwargs.get('gamma', 1e-6)),
             k_max=k_max,
             deviation_signal=str(kwargs.get('deviation_signal', 's_1step')),
+        )
+    if key in ('median_sub', 'median_sub_surprise'):
+        thresh = float(
+            param if param is not None else kwargs['threshold']
+        )
+        return MedianSubSurpriseTrigger(
+            threshold=thresh,
+            window=int(kwargs.get('window', 3)),
+            signal=str(kwargs.get('signal', 's_1step')),
+            k_max=k_max,
+        )
+    if key in ('gated_surprise', 'gated', 'and_gate'):
+        if isinstance(param, dict):
+            s_thr = float(param['surprise_threshold'])
+            g_thr = float(param['gate_threshold'])
+        elif isinstance(param, (list, tuple)):
+            s_thr = float(param[0])
+            g_thr = float(param[1])
+        else:
+            s_thr = float(
+                kwargs.get('surprise_threshold', param)
+            )
+            g_thr = float(kwargs['gate_threshold'])
+        return GatedSurpriseTrigger(
+            surprise_threshold=s_thr,
+            gate_threshold=g_thr,
+            gate_mode=str(kwargs.get('gate_mode', 'goal_progress')),
+            window=int(kwargs.get('window', 3)),
+            k_max=k_max,
         )
     raise ValueError(f'Unknown trigger kind {kind!r}')

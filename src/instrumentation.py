@@ -754,6 +754,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         s_1step_by_env = {i: float('nan') for i in active_indices}
         s_plan_by_env = {i: float('nan') for i in active_indices}
         s_cos_by_env = {i: float('nan') for i in active_indices}
+        boundary_triggers: dict[int, tuple[int, int, int, dict[str, float]]] = {}
 
         for env_i in active_indices:
             step_i = int(self._env_step_idx[env_i])
@@ -790,6 +791,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                     compute_s_cos(z_now_i, z_hat_1step).item()
                 )
 
+                z_hat_to_goal_dist_i = float('nan')
                 plan_off = int(self._plan_block_offset[env_i])
                 if plan_off < self.cached_z_hat.shape[1]:
                     z_hat_plan_i = self.cached_z_hat[env_i, plan_off]
@@ -797,6 +799,13 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                         s_plan_by_env[env_i] = float(
                             compute_s_plan_raw(z_now_i, z_hat_plan_i).item()
                         )
+                        g_emb = self._cached_goal_emb[env_i]
+                        if g_emb is not None:
+                            z_hat_to_goal_dist_i = float(
+                                compute_z_to_goal_dist(
+                                    z_hat_plan_i, g_emb
+                                ).item()
+                            )
                 self._plan_block_offset[env_i] += 1
                 self._z_history[env_i].append(z_now_i)
 
@@ -824,25 +833,100 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                         'r_t': r_t_by_env[env_i],
                         'z_norm': z_norm_by_env[env_i],
                         'elite_std': float(self._last_elite_std[env_i]),
+                        'goal_cost': float(self._prev_goal_cost[env_i]),
+                        'last_goal_cost': float(self._prev_goal_cost[env_i]),
                         'delta_goal_cost': float(
                             self._last_delta_goal_cost[env_i]
                         ),
+                        'z_to_goal_dist': z_to_goal_by_env[env_i],
+                        'z_hat_to_goal_dist': z_hat_to_goal_dist_i,
                         'z_step_delta': z_step_delta_by_env[env_i],
                         'z_macro_delta': z_macro_delta,
                         'macro_action_norm': macro_act_norm,
                         'action_norm': macro_act_norm / math.sqrt(float(ab)),
                     }
-                    if self.trigger.should_replan(
-                        env_i,
-                        plan_age=plan_age_completed,
-                        step_idx=step_i,
-                        macro_step=step_i // ab,
-                        signals=signals_i,
+                    boundary_triggers[env_i] = (
+                        plan_age_completed,
+                        step_i,
+                        step_i // ab,
+                        signals_i,
+                    )
+
+        if self.trigger is not None and boundary_triggers:
+            wants_reeval_fn = getattr(self.trigger, 'wants_reeval', None)
+            if callable(wants_reeval_fn):
+                ab = max(1, int(self.cfg.action_block))
+                reeval_groups: dict[tuple[int, int, int], list[int]] = {}
+                for env_i, (p_age, _, _, sigs) in boundary_triggers.items():
+                    if (
+                        self._cached_goal_emb[env_i] is not None
+                        and wants_reeval_fn(p_age, sigs)
                     ):
-                        if len(self._action_buffer[env_i]) > 0:
-                            self._action_buffer[env_i].clear()
-                            if self._next_init is not None:
-                                self._next_init[env_i] = 0
+                        n_rem = len(self._action_buffer[env_i]) // ab
+                        key = (
+                            n_rem,
+                            len(self._z_history[env_i]),
+                            len(self._act_block_history[env_i]),
+                        )
+                        reeval_groups.setdefault(key, []).append(env_i)
+
+                for (n_rem, _, _), grp in reeval_groups.items():
+                    z_hist_b = torch.stack(
+                        [torch.stack(list(self._z_history[e]), dim=0) for e in grp],
+                        dim=0,
+                    )
+                    a_hist_b = torch.stack(
+                        [
+                            torch.stack(list(self._act_block_history[e]), dim=0)
+                            for e in grp
+                        ],
+                        dim=0,
+                    )
+                    if n_rem > 0:
+                        rem_b = torch.stack(
+                            [
+                                torch.stack(
+                                    list(self._action_buffer[e])[: n_rem * ab],
+                                    dim=0,
+                                ).reshape(n_rem, ab * action_dim)
+                                for e in grp
+                            ],
+                            dim=0,
+                        )
+                    else:
+                        rem_b = torch.empty(
+                            len(grp), 0, ab * action_dim, dtype=torch.float32
+                        )
+                    z_goal_b = torch.stack(
+                        [self._cached_goal_emb[e] for e in grp], dim=0
+                    )
+                    j_vals, total_passes = self.adapter.predict_remaining_cost(
+                        z_hist_b, a_hist_b, rem_b, z_goal_b
+                    )
+                    per_env_passes = int(total_passes) // max(1, len(grp))
+                    for row, e in enumerate(grp):
+                        self.pred_passes_cum[e] += per_env_passes
+                        boundary_triggers[e][3]['j_reeval'] = float(
+                            j_vals[row].item()
+                        )
+
+            for env_i, (
+                plan_age_completed,
+                step_i,
+                macro_step_i,
+                signals_i,
+            ) in boundary_triggers.items():
+                if self.trigger.should_replan(
+                    env_i,
+                    plan_age=plan_age_completed,
+                    step_idx=step_i,
+                    macro_step=macro_step_i,
+                    signals=signals_i,
+                ):
+                    if len(self._action_buffer[env_i]) > 0:
+                        self._action_buffer[env_i].clear()
+                        if self._next_init is not None:
+                            self._next_init[env_i] = 0
 
         # 3. Masked sub-batch CEM replanning ONLY for active envs with empty buffers.
         replan_mask = torch.zeros(n_envs, dtype=torch.bool)
