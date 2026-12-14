@@ -285,9 +285,9 @@ def test_phase2_parquet_schema_nan_invariants_and_backfill(tmp_path: Path) -> No
 
 
 def test_phase2_strictly_phase2_only_audit() -> None:
-    """Audit repo to confirm zero Phase 5-6 scaffolding (DINO, OpTTA, Phase 5/6)."""
+    """Audit repo to confirm zero Phase 6 scaffolding (DINO, OpTTA, Phase 6)."""
     forbidden = re.compile(
-        r"(DINOWMAdapter|OpTTAAdapter|phase[5-6]|median_sub|and_gate)",
+        r"(DINOWMAdapter|OpTTAAdapter|phase6)",
         re.IGNORECASE,
     )
     scan_roots = [
