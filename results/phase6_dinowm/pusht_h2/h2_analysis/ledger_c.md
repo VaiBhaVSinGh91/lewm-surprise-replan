@@ -1,0 +1,32 @@
+| Env | Condition | Signal | SR (%) | Drop (pp) | AUROC | AUPRC | TPR | Benign-OOD FPR | DT | TWA | mean s_1step | mean r_t |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pusht | `clean` | `s_1step` | 16.0 | 0.0 | 0.720 | 0.938 | 0.310 | 0.000 | 0.345 | 0.330 | 153.94 | NaN |
+| pusht | `clean` | `s_plan_norm` | 16.0 | 0.0 | 0.717 | 0.940 | 0.167 | 0.000 | 0.350 | 0.251 | 153.94 | NaN |
+| pusht | `clean` | `s_cos` | 16.0 | 0.0 | 0.729 | 0.941 | 0.262 | 0.000 | 0.390 | 0.294 | 153.94 | NaN |
+| pusht | `clean` | `r_t` | 16.0 | 0.0 | NaN | NaN | 0.000 | 0.000 | NaN | 0.160 | 153.94 | NaN |
+| pusht | `clean` | `elite_std` | 16.0 | 0.0 | 0.616 | 0.912 | 0.476 | 0.250 | 0.153 | 0.459 | 153.94 | NaN |
+| pusht | `clean` | `goal_cost` | 16.0 | 0.0 | 0.851 | 0.969 | 0.524 | 0.125 | 0.046 | 0.560 | 153.94 | NaN |
+| pusht | `class_a_moderate` | `s_1step` | 18.0 | -2.0 | 0.794 | 0.955 | 0.512 | 0.000 | 0.447 | 0.412 | 151.83 | NaN |
+| pusht | `class_a_moderate` | `s_plan_norm` | 18.0 | -2.0 | 0.835 | 0.963 | 0.195 | 0.000 | 0.293 | 0.293 | 151.83 | NaN |
+| pusht | `class_a_moderate` | `s_cos` | 18.0 | -2.0 | 0.797 | 0.956 | 0.463 | 0.000 | 0.435 | 0.395 | 151.83 | NaN |
+| pusht | `class_a_moderate` | `r_t` | 18.0 | -2.0 | NaN | NaN | 0.000 | 0.000 | NaN | 0.180 | 151.83 | NaN |
+| pusht | `class_a_moderate` | `elite_std` | 18.0 | -2.0 | 0.439 | 0.827 | 0.317 | 0.333 | 0.118 | 0.349 | 151.83 | NaN |
+| pusht | `class_a_moderate` | `goal_cost` | 18.0 | -2.0 | 0.976 | 0.995 | 0.537 | 0.000 | 0.046 | 0.600 | 151.83 | NaN |
+| pusht | `class_a_severe` | `s_1step` | 16.0 | 0.0 | 0.807 | 0.964 | 0.310 | 0.000 | 0.400 | 0.316 | 154.06 | NaN |
+| pusht | `class_a_severe` | `s_plan_norm` | 16.0 | 0.0 | 0.744 | 0.947 | 0.190 | 0.000 | 0.383 | 0.259 | 154.06 | NaN |
+| pusht | `class_a_severe` | `s_cos` | 16.0 | 0.0 | 0.792 | 0.960 | 0.310 | 0.000 | 0.400 | 0.316 | 154.06 | NaN |
+| pusht | `class_a_severe` | `r_t` | 16.0 | 0.0 | NaN | NaN | 0.000 | 0.000 | NaN | 0.160 | 154.06 | NaN |
+| pusht | `class_a_severe` | `elite_std` | 16.0 | 0.0 | 0.571 | 0.877 | 0.357 | 0.125 | 0.136 | 0.399 | 154.06 | NaN |
+| pusht | `class_a_severe` | `goal_cost` | 16.0 | 0.0 | 0.917 | 0.985 | 0.524 | 0.000 | 0.046 | 0.580 | 154.06 | NaN |
+| pusht | `class_b_moderate` | `s_1step` | 16.0 | 0.0 | 0.667 | 0.923 | 0.905 | 0.875 | 0.252 | 0.588 | 196.16 | NaN |
+| pusht | `class_b_moderate` | `s_plan_norm` | 16.0 | 0.0 | 0.667 | 0.919 | 0.714 | 0.500 | 0.235 | 0.539 | 196.16 | NaN |
+| pusht | `class_b_moderate` | `s_cos` | 16.0 | 0.0 | 0.699 | 0.930 | 0.833 | 0.750 | 0.265 | 0.554 | 196.16 | NaN |
+| pusht | `class_b_moderate` | `r_t` | 16.0 | 0.0 | NaN | NaN | 0.000 | 0.000 | NaN | 0.160 | 196.16 | NaN |
+| pusht | `class_b_moderate` | `elite_std` | 16.0 | 0.0 | 0.527 | 0.889 | 0.429 | 0.250 | 0.113 | 0.439 | 196.16 | NaN |
+| pusht | `class_b_moderate` | `goal_cost` | 16.0 | 0.0 | 0.929 | 0.986 | 0.524 | 0.000 | 0.023 | 0.590 | 196.16 | NaN |
+| pusht | `class_b_severe` | `s_1step` | 16.0 | 0.0 | 0.542 | 0.891 | 1.000 | 1.000 | 0.192 | 0.679 | 220.07 | NaN |
+| pusht | `class_b_severe` | `s_plan_norm` | 16.0 | 0.0 | 0.583 | 0.894 | 1.000 | 1.000 | 0.197 | 0.675 | 220.07 | NaN |
+| pusht | `class_b_severe` | `s_cos` | 16.0 | 0.0 | 0.577 | 0.904 | 1.000 | 1.000 | 0.194 | 0.677 | 220.07 | NaN |
+| pusht | `class_b_severe` | `r_t` | 16.0 | 0.0 | NaN | NaN | 0.000 | 0.000 | NaN | 0.160 | 220.07 | NaN |
+| pusht | `class_b_severe` | `elite_std` | 16.0 | 0.0 | 0.527 | 0.889 | 0.429 | 0.250 | 0.113 | 0.439 | 220.07 | NaN |
+| pusht | `class_b_severe` | `goal_cost` | 16.0 | 0.0 | 0.929 | 0.986 | 0.524 | 0.000 | 0.023 | 0.590 | 220.07 | NaN |

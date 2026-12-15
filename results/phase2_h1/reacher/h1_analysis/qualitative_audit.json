@@ -1,0 +1,122 @@
+{
+  "reacher": {
+    "eta": 1.6538883456599425,
+    "tp_failures": [
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=94",
+        "seed": 94,
+        "episode_idx": 94,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.9108013157694932,
+        "s_1step_max": 14.447809219360352,
+        "goal_cost_first": 214.13279724121094,
+        "goal_cost_last": 58.10188293457031,
+        "alarm": true,
+        "t_alarm": 30.0,
+        "dt_norm": 0.6122448979591837
+      },
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=87",
+        "seed": 87,
+        "episode_idx": 87,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.7121842974306947,
+        "s_1step_max": 11.56056022644043,
+        "goal_cost_first": 103.45940399169922,
+        "goal_cost_last": 120.9397201538086,
+        "alarm": true,
+        "t_alarm": 30.0,
+        "dt_norm": 0.6122448979591837
+      },
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=138",
+        "seed": 138,
+        "episode_idx": 138,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.6689118349991892,
+        "s_1step_max": 12.42075252532959,
+        "goal_cost_first": 84.85792541503906,
+        "goal_cost_last": 87.43275451660156,
+        "alarm": true,
+        "t_alarm": 5.0,
+        "dt_norm": 0.10204081632653061
+      }
+    ],
+    "fn_failures_myopia": [
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=114",
+        "seed": 114,
+        "episode_idx": 114,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.192317335235521,
+        "s_1step_max": 8.873330116271973,
+        "goal_cost_first": 128.88580322265625,
+        "goal_cost_last": 258.4364318847656,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=76",
+        "seed": 76,
+        "episode_idx": 76,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.3099135778127993,
+        "s_1step_max": 10.475324630737305,
+        "goal_cost_first": 181.35633850097656,
+        "goal_cost_last": 246.7543487548828,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=142",
+        "seed": 142,
+        "episode_idx": 142,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.3304821268700682,
+        "s_1step_max": 8.063997268676758,
+        "goal_cost_first": 180.3769989013672,
+        "goal_cost_last": 181.97885131835938,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=115",
+        "seed": 115,
+        "episode_idx": 115,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.0789295065675688,
+        "s_1step_max": 6.826265335083008,
+        "goal_cost_first": 148.09063720703125,
+        "goal_cost_last": 145.80670166015625,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/ReacherDMControl-v0::seed=111",
+        "seed": 111,
+        "episode_idx": 111,
+        "env_name": "swm/ReacherDMControl-v0",
+        "episode_success": false,
+        "score": 1.13096319778196,
+        "s_1step_max": 7.201278209686279,
+        "goal_cost_first": 63.44209671020508,
+        "goal_cost_last": 147.04498291015625,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      }
+    ],
+    "fp_successes": []
+  }
+}

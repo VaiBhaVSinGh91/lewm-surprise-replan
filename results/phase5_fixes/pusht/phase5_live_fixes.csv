@@ -1,0 +1,17 @@
+regime,label,strategy,is_phase5,n_episodes,success_rate_pct,mean_cem_calls,mean_pred_passes,eps_per_min,delta_sr_vs_k5_pp,delta_sr_vs_fs_pp,delta_cem_vs_fs,delta_sr_vs_adarep_pp,delta_cem_vs_adarep
+class_c,adarep_11.0,adarep,False,100,6.0,3.22,144908.82,29.880669313516513,-5.0,-1.0,0.21,,
+class_c,fixed_k_4,fixed_k,False,100,6.0,2.9,130508.68,32.91043285002824,-5.0,-1.0,-0.11,0.0,-0.32
+class_c,fixed_k_5,fixed_k,False,100,11.0,1.92,86408.54,44.92552604035009,,4.0,-1.09,5.0,-1.3
+class_c,fixed_surprise_7.0,fixed_surprise,False,100,7.000000000000001,3.01,135458.72,30.682912483603285,-4.0,,,1.0,-0.21
+class_c,planner_cost_0.21,planner_cost,False,100,10.0,3.78,170108.6,24.18598031444979,-1.0,3.0,0.77,4.0,0.56
+class_c,random_matched_0.15,random,False,100,7.000000000000001,3.06,137708.7,30.87354251147214,-4.0,0.0,0.05,1.0,-0.16
+class_c,gated_median_progress,gated_surprise,True,100,7.000000000000001,2.67,120158.75,35.584134788827974,-4.0,0.0,-0.34,1.0,-0.55
+class_c,gated_reeval,gated_surprise,True,100,6.0,2.84,127812.5,33.02171674580445,-5.0,-1.0,-0.17,0.0,-0.38
+class_d,adarep_11.0,adarep,False,100,4.0,4.08,183608.92,24.121529514636048,-7.0,-3.0,0.44,,
+class_d,fixed_k_4,fixed_k,False,100,4.0,2.92,131408.74,33.682978602929126,-7.0,-3.0,-0.72,0.0,-1.16
+class_d,fixed_k_5,fixed_k,False,100,11.0,1.92,86408.54,46.75326810309657,,4.0,-1.72,7.0,-2.16
+class_d,fixed_surprise_7.0,fixed_surprise,False,100,7.000000000000001,3.64,163808.83,25.44372521337001,-4.0,,,3.0,-0.44
+class_d,planner_cost_0.21,planner_cost,False,100,9.0,3.66,164708.6,25.796878381239083,-2.0,2.0,0.02,5.0,-0.42
+class_d,random_matched_0.15,random,False,100,4.0,3.08,138608.74,30.95551909436738,-7.0,-3.0,-0.56,0.0,-1.0
+class_d,gated_median_progress,gated_surprise,True,100,5.0,2.6,117008.77,36.10827155865849,-6.0,-2.0,-1.04,1.0,-1.48
+class_d,gated_reeval,gated_surprise,True,100,3.0,3.01,135465.31,31.786714222318327,-8.0,-4.0,-0.63,-1.0,-1.07

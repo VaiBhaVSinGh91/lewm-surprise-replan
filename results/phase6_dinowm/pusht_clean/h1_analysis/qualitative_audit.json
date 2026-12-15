@@ -1,0 +1,150 @@
+{
+  "pusht": {
+    "eta": 1.4908840872939282,
+    "tp_failures": [
+      {
+        "_ep_uid": "swm/PushT-v1::seed=134",
+        "seed": 134,
+        "episode_idx": 134,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 1.7544851949528513,
+        "s_1step_max": 342.9944763183594,
+        "goal_cost_first": 1.4951038360595703,
+        "goal_cost_last": 1.3912701606750488,
+        "alarm": true,
+        "t_alarm": 15.0,
+        "dt_norm": 0.30612244897959184
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=101",
+        "seed": 101,
+        "episode_idx": 101,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 1.6646461587610066,
+        "s_1step_max": 278.58392333984375,
+        "goal_cost_first": 0.8348574638366699,
+        "goal_cost_last": 0.7467355728149414,
+        "alarm": true,
+        "t_alarm": 30.0,
+        "dt_norm": 0.6122448979591837
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=145",
+        "seed": 145,
+        "episode_idx": 145,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 1.563611856458236,
+        "s_1step_max": 259.425537109375,
+        "goal_cost_first": 1.088611125946045,
+        "goal_cost_last": 0.6438195705413818,
+        "alarm": true,
+        "t_alarm": 15.0,
+        "dt_norm": 0.30612244897959184
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=111",
+        "seed": 111,
+        "episode_idx": 111,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 1.5388449993677247,
+        "s_1step_max": 263.11859130859375,
+        "goal_cost_first": 1.557912826538086,
+        "goal_cost_last": 1.9190616607666016,
+        "alarm": true,
+        "t_alarm": 5.0,
+        "dt_norm": 0.10204081632653061
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=116",
+        "seed": 116,
+        "episode_idx": 116,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 1.5330813106069177,
+        "s_1step_max": 249.1196746826172,
+        "goal_cost_first": 1.0356764793395996,
+        "goal_cost_last": 0.9623750448226929,
+        "alarm": true,
+        "t_alarm": 35.0,
+        "dt_norm": 0.7142857142857143
+      }
+    ],
+    "fn_failures_myopia": [
+      {
+        "_ep_uid": "swm/PushT-v1::seed=146",
+        "seed": 146,
+        "episode_idx": 146,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 0.7818741906662684,
+        "s_1step_max": 115.55503845214844,
+        "goal_cost_first": 1.4663656949996948,
+        "goal_cost_last": 1.465566873550415,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=138",
+        "seed": 138,
+        "episode_idx": 138,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 0.8639425676492709,
+        "s_1step_max": 129.88543701171875,
+        "goal_cost_first": 1.5495423078536987,
+        "goal_cost_last": 1.4518591165542603,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=112",
+        "seed": 112,
+        "episode_idx": 112,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 0.9718780538124866,
+        "s_1step_max": 136.730712890625,
+        "goal_cost_first": 2.0865511894226074,
+        "goal_cost_last": 2.059711456298828,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=106",
+        "seed": 106,
+        "episode_idx": 106,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 0.9808117749632282,
+        "s_1step_max": 154.45944213867188,
+        "goal_cost_first": 1.5511361360549927,
+        "goal_cost_last": 1.6158747673034668,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      },
+      {
+        "_ep_uid": "swm/PushT-v1::seed=132",
+        "seed": 132,
+        "episode_idx": 132,
+        "env_name": "swm/PushT-v1",
+        "episode_success": false,
+        "score": 1.0094523567184397,
+        "s_1step_max": 157.2234649658203,
+        "goal_cost_first": 1.5009150505065918,
+        "goal_cost_last": 1.4562190771102905,
+        "alarm": false,
+        "t_alarm": NaN,
+        "dt_norm": 1.0
+      }
+    ],
+    "fp_successes": []
+  }
+}

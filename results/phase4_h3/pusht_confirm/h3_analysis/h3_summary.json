@@ -1,0 +1,702 @@
+{
+  "mode": "h3",
+  "phase4_dir": "outputs/phase4_h3/pusht_confirm",
+  "env_label": "pusht",
+  "n_boot": 1000,
+  "target_budget_ratio": 0.5,
+  "regimes": {
+    "class_c": {
+      "regime": "class_c",
+      "target_budget_cem": 1.45,
+      "budget_min_cem": 1.92,
+      "budget_max_cem": 3.78,
+      "points": [
+        {
+          "regime": "class_c",
+          "strategy": "adarep",
+          "label": "adarep_11.0",
+          "param": "11.0",
+          "n_episodes": 100,
+          "n_success": 6,
+          "success_rate_pct": 6.0,
+          "mean_cem_calls": 3.22,
+          "std_cem_calls": 0.9856977224281286,
+          "mean_pred_passes": 144908.82,
+          "eps_per_min": 29.880669313516513,
+          "fixed_k_interp_sr_pct": 6.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -5.0,
+            "ci_low": -10.0,
+            "ci_high": 1.0,
+            "p_value": 0.118,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": -1.0,
+            "ci_low": -5.0,
+            "ci_high": 3.0,
+            "p_value": 0.812,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_c",
+          "strategy": "fixed_k",
+          "label": "fixed_k_4",
+          "param": "4",
+          "n_episodes": 100,
+          "n_success": 6,
+          "success_rate_pct": 6.0,
+          "mean_cem_calls": 2.9,
+          "std_cem_calls": 0.4123105625617661,
+          "mean_pred_passes": 130508.68,
+          "eps_per_min": 32.91043285002824,
+          "fixed_k_interp_sr_pct": 6.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -5.0,
+            "ci_low": -11.0,
+            "ci_high": 1.0,
+            "p_value": 0.124,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": -1.0,
+            "ci_low": -6.0,
+            "ci_high": 3.0,
+            "p_value": 0.828,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_c",
+          "strategy": "fixed_k",
+          "label": "fixed_k_5",
+          "param": "5",
+          "n_episodes": 100,
+          "n_success": 11,
+          "success_rate_pct": 11.0,
+          "mean_cem_calls": 1.92,
+          "std_cem_calls": 0.2712931993250107,
+          "mean_pred_passes": 86408.54,
+          "eps_per_min": 44.92552604035009,
+          "fixed_k_interp_sr_pct": 11.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.0,
+            "p_value": 1.0,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 4.0,
+            "ci_low": 1.0,
+            "ci_high": 8.0,
+            "p_value": 0.038,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_c",
+          "strategy": "fixed_surprise",
+          "label": "fixed_surprise_7.0",
+          "param": "7.0",
+          "n_episodes": 100,
+          "n_success": 7,
+          "success_rate_pct": 7.000000000000001,
+          "mean_cem_calls": 3.01,
+          "std_cem_calls": 0.9538867857350787,
+          "mean_pred_passes": 135458.72,
+          "eps_per_min": 30.682912483603285,
+          "fixed_k_interp_sr_pct": 6.0,
+          "delta_vs_fixed_k_frontier_pp": 1.0000000000000009,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -4.0,
+            "ci_low": -9.0,
+            "ci_high": 1.0,
+            "p_value": 0.134,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 0.0,
+            "ci_low": -4.0,
+            "ci_high": 4.0,
+            "p_value": 1.0,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_c",
+          "strategy": "planner_cost",
+          "label": "planner_cost_0.21",
+          "param": "0.21",
+          "n_episodes": 100,
+          "n_success": 10,
+          "success_rate_pct": 10.0,
+          "mean_cem_calls": 3.78,
+          "std_cem_calls": 2.0473397373176736,
+          "mean_pred_passes": 170108.6,
+          "eps_per_min": 24.18598031444979,
+          "fixed_k_interp_sr_pct": 6.0,
+          "delta_vs_fixed_k_frontier_pp": 4.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -1.0,
+            "ci_low": -5.0,
+            "ci_high": 2.0,
+            "p_value": 0.81,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 3.0,
+            "ci_low": -1.0,
+            "ci_high": 7.024999999999977,
+            "p_value": 0.264,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_c",
+          "strategy": "random",
+          "label": "random_matched_0.15",
+          "param": "0.15",
+          "n_episodes": 100,
+          "n_success": 7,
+          "success_rate_pct": 7.000000000000001,
+          "mean_cem_calls": 3.06,
+          "std_cem_calls": 0.9676776322722356,
+          "mean_pred_passes": 137708.7,
+          "eps_per_min": 30.87354251147214,
+          "fixed_k_interp_sr_pct": 6.0,
+          "delta_vs_fixed_k_frontier_pp": 1.0000000000000009,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -4.0,
+            "ci_low": -8.0,
+            "ci_high": -1.0,
+            "p_value": 0.038,
+            "n_episodes": 100
+          },
+          "delta_vs_random_boot": {}
+        }
+      ],
+      "strategies": {
+        "adarep": {
+          "num_points": 1,
+          "aucsc": 6.0,
+          "budget_50pct_point": {
+            "regime": "class_c",
+            "strategy": "adarep",
+            "label": "adarep_11.0",
+            "param": "11.0",
+            "n_episodes": 100,
+            "n_success": 6,
+            "success_rate_pct": 6.0,
+            "mean_cem_calls": 3.22,
+            "std_cem_calls": 0.9856977224281286,
+            "mean_pred_passes": 144908.82,
+            "eps_per_min": 29.880669313516513,
+            "fixed_k_interp_sr_pct": 6.0,
+            "delta_vs_fixed_k_frontier_pp": 0.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -5.0,
+              "ci_low": -10.0,
+              "ci_high": 1.0,
+              "p_value": 0.118,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": -1.0,
+              "ci_low": -5.0,
+              "ci_high": 3.0,
+              "p_value": 0.812,
+              "n_episodes": 100
+            }
+          }
+        },
+        "fixed_k": {
+          "num_points": 2,
+          "aucsc": 4.478494623655914,
+          "budget_50pct_point": {
+            "regime": "class_c",
+            "strategy": "fixed_k",
+            "label": "fixed_k_5",
+            "param": "5",
+            "n_episodes": 100,
+            "n_success": 11,
+            "success_rate_pct": 11.0,
+            "mean_cem_calls": 1.92,
+            "std_cem_calls": 0.2712931993250107,
+            "mean_pred_passes": 86408.54,
+            "eps_per_min": 44.92552604035009,
+            "fixed_k_interp_sr_pct": 11.0,
+            "delta_vs_fixed_k_frontier_pp": 0.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": 0.0,
+              "ci_low": 0.0,
+              "ci_high": 0.0,
+              "p_value": 1.0,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 4.0,
+              "ci_low": 1.0,
+              "ci_high": 8.0,
+              "p_value": 0.038,
+              "n_episodes": 100
+            }
+          }
+        },
+        "fixed_surprise": {
+          "num_points": 1,
+          "aucsc": 7.000000000000001,
+          "budget_50pct_point": {
+            "regime": "class_c",
+            "strategy": "fixed_surprise",
+            "label": "fixed_surprise_7.0",
+            "param": "7.0",
+            "n_episodes": 100,
+            "n_success": 7,
+            "success_rate_pct": 7.000000000000001,
+            "mean_cem_calls": 3.01,
+            "std_cem_calls": 0.9538867857350787,
+            "mean_pred_passes": 135458.72,
+            "eps_per_min": 30.682912483603285,
+            "fixed_k_interp_sr_pct": 6.0,
+            "delta_vs_fixed_k_frontier_pp": 1.0000000000000009,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -4.0,
+              "ci_low": -9.0,
+              "ci_high": 1.0,
+              "p_value": 0.134,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 0.0,
+              "ci_low": -4.0,
+              "ci_high": 4.0,
+              "p_value": 1.0,
+              "n_episodes": 100
+            }
+          }
+        },
+        "planner_cost": {
+          "num_points": 1,
+          "aucsc": 10.0,
+          "budget_50pct_point": {
+            "regime": "class_c",
+            "strategy": "planner_cost",
+            "label": "planner_cost_0.21",
+            "param": "0.21",
+            "n_episodes": 100,
+            "n_success": 10,
+            "success_rate_pct": 10.0,
+            "mean_cem_calls": 3.78,
+            "std_cem_calls": 2.0473397373176736,
+            "mean_pred_passes": 170108.6,
+            "eps_per_min": 24.18598031444979,
+            "fixed_k_interp_sr_pct": 6.0,
+            "delta_vs_fixed_k_frontier_pp": 4.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -1.0,
+              "ci_low": -5.0,
+              "ci_high": 2.0,
+              "p_value": 0.81,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 3.0,
+              "ci_low": -1.0,
+              "ci_high": 7.024999999999977,
+              "p_value": 0.264,
+              "n_episodes": 100
+            }
+          }
+        },
+        "random": {
+          "num_points": 1,
+          "aucsc": 7.000000000000001,
+          "budget_50pct_point": {
+            "regime": "class_c",
+            "strategy": "random",
+            "label": "random_matched_0.15",
+            "param": "0.15",
+            "n_episodes": 100,
+            "n_success": 7,
+            "success_rate_pct": 7.000000000000001,
+            "mean_cem_calls": 3.06,
+            "std_cem_calls": 0.9676776322722356,
+            "mean_pred_passes": 137708.7,
+            "eps_per_min": 30.87354251147214,
+            "fixed_k_interp_sr_pct": 6.0,
+            "delta_vs_fixed_k_frontier_pp": 1.0000000000000009,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -4.0,
+              "ci_low": -8.0,
+              "ci_high": -1.0,
+              "p_value": 0.038,
+              "n_episodes": 100
+            },
+            "delta_vs_random_boot": {}
+          }
+        }
+      }
+    },
+    "class_d": {
+      "regime": "class_d",
+      "target_budget_cem": 1.46,
+      "budget_min_cem": 1.92,
+      "budget_max_cem": 4.08,
+      "points": [
+        {
+          "regime": "class_d",
+          "strategy": "adarep",
+          "label": "adarep_11.0",
+          "param": "11.0",
+          "n_episodes": 100,
+          "n_success": 4,
+          "success_rate_pct": 4.0,
+          "mean_cem_calls": 4.08,
+          "std_cem_calls": 1.222129289396175,
+          "mean_pred_passes": 183608.92,
+          "eps_per_min": 24.121529514636048,
+          "fixed_k_interp_sr_pct": 4.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -7.0,
+            "ci_low": -13.0,
+            "ci_high": -1.0,
+            "p_value": 0.024,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 0.0,
+            "ci_low": -5.0,
+            "ci_high": 5.0,
+            "p_value": 1.0,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_d",
+          "strategy": "fixed_k",
+          "label": "fixed_k_4",
+          "param": "4",
+          "n_episodes": 100,
+          "n_success": 4,
+          "success_rate_pct": 4.0,
+          "mean_cem_calls": 2.92,
+          "std_cem_calls": 0.39191835884530857,
+          "mean_pred_passes": 131408.74,
+          "eps_per_min": 33.682978602929126,
+          "fixed_k_interp_sr_pct": 4.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -7.0,
+            "ci_low": -12.0,
+            "ci_high": -3.0,
+            "p_value": 0.004,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.0,
+            "p_value": 1.0,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_d",
+          "strategy": "fixed_k",
+          "label": "fixed_k_5",
+          "param": "5",
+          "n_episodes": 100,
+          "n_success": 11,
+          "success_rate_pct": 11.0,
+          "mean_cem_calls": 1.92,
+          "std_cem_calls": 0.2712931993250107,
+          "mean_pred_passes": 86408.54,
+          "eps_per_min": 46.75326810309657,
+          "fixed_k_interp_sr_pct": 11.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.0,
+            "p_value": 1.0,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 7.0,
+            "ci_low": 3.0,
+            "ci_high": 12.0,
+            "p_value": 0.004,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_d",
+          "strategy": "fixed_surprise",
+          "label": "fixed_surprise_7.0",
+          "param": "7.0",
+          "n_episodes": 100,
+          "n_success": 7,
+          "success_rate_pct": 7.000000000000001,
+          "mean_cem_calls": 3.64,
+          "std_cem_calls": 1.1447270417003348,
+          "mean_pred_passes": 163808.83,
+          "eps_per_min": 25.44372521337001,
+          "fixed_k_interp_sr_pct": 4.0,
+          "delta_vs_fixed_k_frontier_pp": 3.000000000000001,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -4.0,
+            "ci_low": -10.0,
+            "ci_high": 2.0,
+            "p_value": 0.266,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 3.0,
+            "ci_low": -2.0,
+            "ci_high": 8.0,
+            "p_value": 0.316,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_d",
+          "strategy": "planner_cost",
+          "label": "planner_cost_0.21",
+          "param": "0.21",
+          "n_episodes": 100,
+          "n_success": 9,
+          "success_rate_pct": 9.0,
+          "mean_cem_calls": 3.66,
+          "std_cem_calls": 1.9194790960049553,
+          "mean_pred_passes": 164708.6,
+          "eps_per_min": 25.796878381239083,
+          "fixed_k_interp_sr_pct": 4.0,
+          "delta_vs_fixed_k_frontier_pp": 5.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -2.0,
+            "ci_low": -5.0,
+            "ci_high": 0.0,
+            "p_value": 0.272,
+            "n_episodes": 100
+          },
+          "matched_random_label": "random_matched_0.15",
+          "delta_vs_random_boot": {
+            "delta_sr_pp": 5.0,
+            "ci_low": 0.0,
+            "ci_high": 10.0,
+            "p_value": 0.068,
+            "n_episodes": 100
+          }
+        },
+        {
+          "regime": "class_d",
+          "strategy": "random",
+          "label": "random_matched_0.15",
+          "param": "0.15",
+          "n_episodes": 100,
+          "n_success": 4,
+          "success_rate_pct": 4.0,
+          "mean_cem_calls": 3.08,
+          "std_cem_calls": 0.966229786334493,
+          "mean_pred_passes": 138608.74,
+          "eps_per_min": 30.95551909436738,
+          "fixed_k_interp_sr_pct": 4.0,
+          "delta_vs_fixed_k_frontier_pp": 0.0,
+          "delta_vs_k5_boot": {
+            "delta_sr_pp": -7.0,
+            "ci_low": -12.0,
+            "ci_high": -3.0,
+            "p_value": 0.004,
+            "n_episodes": 100
+          },
+          "delta_vs_random_boot": {}
+        }
+      ],
+      "strategies": {
+        "adarep": {
+          "num_points": 1,
+          "aucsc": 4.0,
+          "budget_50pct_point": {
+            "regime": "class_d",
+            "strategy": "adarep",
+            "label": "adarep_11.0",
+            "param": "11.0",
+            "n_episodes": 100,
+            "n_success": 4,
+            "success_rate_pct": 4.0,
+            "mean_cem_calls": 4.08,
+            "std_cem_calls": 1.222129289396175,
+            "mean_pred_passes": 183608.92,
+            "eps_per_min": 24.121529514636048,
+            "fixed_k_interp_sr_pct": 4.0,
+            "delta_vs_fixed_k_frontier_pp": 0.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -7.0,
+              "ci_low": -13.0,
+              "ci_high": -1.0,
+              "p_value": 0.024,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 0.0,
+              "ci_low": -5.0,
+              "ci_high": 5.0,
+              "p_value": 1.0,
+              "n_episodes": 100
+            }
+          }
+        },
+        "fixed_k": {
+          "num_points": 2,
+          "aucsc": 3.472222222222222,
+          "budget_50pct_point": {
+            "regime": "class_d",
+            "strategy": "fixed_k",
+            "label": "fixed_k_5",
+            "param": "5",
+            "n_episodes": 100,
+            "n_success": 11,
+            "success_rate_pct": 11.0,
+            "mean_cem_calls": 1.92,
+            "std_cem_calls": 0.2712931993250107,
+            "mean_pred_passes": 86408.54,
+            "eps_per_min": 46.75326810309657,
+            "fixed_k_interp_sr_pct": 11.0,
+            "delta_vs_fixed_k_frontier_pp": 0.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": 0.0,
+              "ci_low": 0.0,
+              "ci_high": 0.0,
+              "p_value": 1.0,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 7.0,
+              "ci_low": 3.0,
+              "ci_high": 12.0,
+              "p_value": 0.004,
+              "n_episodes": 100
+            }
+          }
+        },
+        "fixed_surprise": {
+          "num_points": 1,
+          "aucsc": 7.000000000000001,
+          "budget_50pct_point": {
+            "regime": "class_d",
+            "strategy": "fixed_surprise",
+            "label": "fixed_surprise_7.0",
+            "param": "7.0",
+            "n_episodes": 100,
+            "n_success": 7,
+            "success_rate_pct": 7.000000000000001,
+            "mean_cem_calls": 3.64,
+            "std_cem_calls": 1.1447270417003348,
+            "mean_pred_passes": 163808.83,
+            "eps_per_min": 25.44372521337001,
+            "fixed_k_interp_sr_pct": 4.0,
+            "delta_vs_fixed_k_frontier_pp": 3.000000000000001,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -4.0,
+              "ci_low": -10.0,
+              "ci_high": 2.0,
+              "p_value": 0.266,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 3.0,
+              "ci_low": -2.0,
+              "ci_high": 8.0,
+              "p_value": 0.316,
+              "n_episodes": 100
+            }
+          }
+        },
+        "planner_cost": {
+          "num_points": 1,
+          "aucsc": 9.0,
+          "budget_50pct_point": {
+            "regime": "class_d",
+            "strategy": "planner_cost",
+            "label": "planner_cost_0.21",
+            "param": "0.21",
+            "n_episodes": 100,
+            "n_success": 9,
+            "success_rate_pct": 9.0,
+            "mean_cem_calls": 3.66,
+            "std_cem_calls": 1.9194790960049553,
+            "mean_pred_passes": 164708.6,
+            "eps_per_min": 25.796878381239083,
+            "fixed_k_interp_sr_pct": 4.0,
+            "delta_vs_fixed_k_frontier_pp": 5.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -2.0,
+              "ci_low": -5.0,
+              "ci_high": 0.0,
+              "p_value": 0.272,
+              "n_episodes": 100
+            },
+            "matched_random_label": "random_matched_0.15",
+            "delta_vs_random_boot": {
+              "delta_sr_pp": 5.0,
+              "ci_low": 0.0,
+              "ci_high": 10.0,
+              "p_value": 0.068,
+              "n_episodes": 100
+            }
+          }
+        },
+        "random": {
+          "num_points": 1,
+          "aucsc": 4.0,
+          "budget_50pct_point": {
+            "regime": "class_d",
+            "strategy": "random",
+            "label": "random_matched_0.15",
+            "param": "0.15",
+            "n_episodes": 100,
+            "n_success": 4,
+            "success_rate_pct": 4.0,
+            "mean_cem_calls": 3.08,
+            "std_cem_calls": 0.966229786334493,
+            "mean_pred_passes": 138608.74,
+            "eps_per_min": 30.95551909436738,
+            "fixed_k_interp_sr_pct": 4.0,
+            "delta_vs_fixed_k_frontier_pp": 0.0,
+            "delta_vs_k5_boot": {
+              "delta_sr_pp": -7.0,
+              "ci_low": -12.0,
+              "ci_high": -3.0,
+              "p_value": 0.004,
+              "n_episodes": 100
+            },
+            "delta_vs_random_boot": {}
+          }
+        }
+      }
+    }
+  },
+  "figure4_path": "outputs/phase4_h3/pusht_confirm/h3_analysis/figure4_pareto_pusht.png"
+}
