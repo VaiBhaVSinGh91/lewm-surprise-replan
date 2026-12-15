@@ -771,6 +771,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         s_1step_by_env = {i: float('nan') for i in active_indices}
         s_plan_by_env = {i: float('nan') for i in active_indices}
         s_cos_by_env = {i: float('nan') for i in active_indices}
+        s_plan_age_by_env: dict[int, int] = {}
         boundary_triggers: dict[int, tuple[int, int, int, dict[str, float]]] = {}
 
         for env_i in active_indices:
@@ -810,6 +811,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
 
                 z_hat_to_goal_dist_i = float('nan')
                 plan_off = int(self._plan_block_offset[env_i])
+                s_plan_age_by_env[env_i] = plan_off + 1
                 if plan_off < self.cached_z_hat.shape[1]:
                     z_hat_plan_i = self.cached_z_hat[env_i, plan_off]
                     if not torch.isnan(z_hat_plan_i).any():
@@ -961,6 +963,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
         cem_solve_ms_by_env = {i: float('nan') for i in active_indices}
         goal_cost_by_env = {i: float('nan') for i in active_indices}
         delta_goal_cost_by_env = {i: float('nan') for i in active_indices}
+        elite_std_by_env = {i: float('nan') for i in active_indices}
 
         if replan_idx:
             idx_tensor = torch.as_tensor(replan_idx, dtype=torch.long)
@@ -1029,7 +1032,9 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                 self.pred_passes_cum[env_i] += pred_passes_per_cem
                 cem_solve_ms_by_env[env_i] = per_env_ms
                 if elite_stds is not None:
-                    self._last_elite_std[env_i] = float(elite_stds[row].item())
+                    e_std = float(elite_stds[row].item())
+                    self._last_elite_std[env_i] = e_std
+                    elite_std_by_env[env_i] = e_std
 
                 if costs_list is not None and row < len(costs_list):
                     g_cost = float(costs_list[row])
@@ -1080,7 +1085,11 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                     'episode_idx': int(self._episode_idx[env_i]),
                     'step_idx': step_i,
                     'macro_step': step_i // ab,
-                    'plan_age': int(self.steps_since_replan[env_i]) // ab,
+                    'plan_age': (
+                        s_plan_age_by_env[env_i]
+                        if env_i in s_plan_age_by_env
+                        else int(self.steps_since_replan[env_i]) // ab
+                    ),
                     'active': True,
                     'replanned': env_i in replanned_set,
                     'done': done_val,
@@ -1093,7 +1102,7 @@ class InstrumentedWorldModelPolicy(WorldModelPolicy):
                     's_cos': s_cos_by_env[env_i],
                     'r_t': r_t_by_env[env_i],
                     'z_norm': z_norm_by_env[env_i],
-                    'elite_std': float(self._last_elite_std[env_i]),
+                    'elite_std': elite_std_by_env[env_i],
                     'cem_solve_ms': cem_solve_ms_by_env[env_i],
                     'goal_cost': goal_cost_by_env[env_i],
                     'delta_goal_cost': delta_goal_cost_by_env[env_i],

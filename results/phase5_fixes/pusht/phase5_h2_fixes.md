@@ -3,6 +3,7 @@
 | clean | `s_1step` | scalar | 100 | 32.0 | 0.865 | 0.044 | 0.750 | 0.031 | 0.330 |
 | clean | `s_plan_norm` | scalar | 100 | 32.0 | 0.881 | 0.441 | 0.938 | 0.062 | 0.488 |
 | clean | `s_cos` | scalar | 100 | 32.0 | 0.847 | 0.074 | 0.833 | 0.031 | 0.339 |
+| clean | `goal_cost` | scalar | 100 | 32.0 | 0.818 | 0.471 | 0.941 | 0.062 | 0.594 |
 | clean | `s_med_sub_w3` | scalar | 100 | 32.0 | 0.824 | 0.044 | 0.750 | 0.031 | 0.327 |
 | clean | `s_med_sub_w5` | scalar | 100 | 32.0 | 0.820 | 0.044 | 0.750 | 0.031 | 0.329 |
 | clean | `and_s1_elite_std` | and_gate | 100 | 32.0 | 0.747 | 0.485 | 0.971 | 0.031 | 0.527 |
@@ -12,6 +13,7 @@
 | class_a_mild | `s_1step` | scalar | 100 | 24.0 | 0.800 | 0.276 | 0.913 | 0.083 | 0.327 |
 | class_a_mild | `s_plan_norm` | scalar | 100 | 24.0 | 0.884 | 0.553 | 0.955 | 0.083 | 0.471 |
 | class_a_mild | `s_cos` | scalar | 100 | 24.0 | 0.786 | 0.289 | 0.917 | 0.083 | 0.339 |
+| class_a_mild | `goal_cost` | scalar | 100 | 24.0 | 0.828 | 0.526 | 0.976 | 0.042 | 0.589 |
 | class_a_mild | `s_med_sub_w3` | scalar | 100 | 24.0 | 0.783 | 0.158 | 0.857 | 0.083 | 0.272 |
 | class_a_mild | `s_med_sub_w5` | scalar | 100 | 24.0 | 0.778 | 0.197 | 0.882 | 0.083 | 0.277 |
 | class_a_mild | `and_s1_elite_std` | and_gate | 100 | 24.0 | 0.773 | 0.513 | 0.929 | 0.125 | 0.494 |
@@ -21,6 +23,7 @@
 | class_a_moderate | `s_1step` | scalar | 100 | 5.0 | 0.945 | 0.263 | 1.000 | 0.000 | 0.180 |
 | class_a_moderate | `s_plan_norm` | scalar | 100 | 5.0 | 0.960 | 0.789 | 1.000 | 0.000 | 0.543 |
 | class_a_moderate | `s_cos` | scalar | 100 | 5.0 | 0.935 | 0.305 | 1.000 | 0.000 | 0.193 |
+| class_a_moderate | `goal_cost` | scalar | 100 | 5.0 | 0.960 | 0.505 | 1.000 | 0.000 | 0.484 |
 | class_a_moderate | `s_med_sub_w3` | scalar | 100 | 5.0 | 0.956 | 0.242 | 1.000 | 0.000 | 0.136 |
 | class_a_moderate | `s_med_sub_w5` | scalar | 100 | 5.0 | 0.931 | 0.242 | 1.000 | 0.000 | 0.138 |
 | class_a_moderate | `and_s1_elite_std` | and_gate | 100 | 5.0 | 0.837 | 0.653 | 0.984 | 0.200 | 0.493 |
@@ -30,6 +33,7 @@
 | class_a_severe | `s_1step` | scalar | 100 | 3.0 | 0.553 | 0.247 | 1.000 | 0.000 | 0.155 |
 | class_a_severe | `s_plan_norm` | scalar | 100 | 3.0 | 0.735 | 0.804 | 0.975 | 0.667 | 0.571 |
 | class_a_severe | `s_cos` | scalar | 100 | 3.0 | 0.567 | 0.299 | 1.000 | 0.000 | 0.194 |
+| class_a_severe | `goal_cost` | scalar | 100 | 3.0 | 0.931 | 0.567 | 1.000 | 0.000 | 0.539 |
 | class_a_severe | `s_med_sub_w3` | scalar | 100 | 3.0 | 0.598 | 0.196 | 0.950 | 0.333 | 0.094 |
 | class_a_severe | `s_med_sub_w5` | scalar | 100 | 3.0 | 0.584 | 0.196 | 0.950 | 0.333 | 0.094 |
 | class_a_severe | `and_s1_elite_std` | and_gate | 100 | 3.0 | 0.593 | 0.680 | 0.971 | 0.667 | 0.537 |
@@ -39,6 +43,7 @@
 | class_b_mild | `s_1step` | scalar | 100 | 28.0 | 0.878 | 0.069 | 0.833 | 0.036 | 0.301 |
 | class_b_mild | `s_plan_norm` | scalar | 100 | 28.0 | 0.901 | 0.431 | 0.969 | 0.036 | 0.462 |
 | class_b_mild | `s_cos` | scalar | 100 | 28.0 | 0.834 | 0.125 | 0.900 | 0.036 | 0.323 |
+| class_b_mild | `goal_cost` | scalar | 100 | 28.0 | 0.845 | 0.431 | 0.969 | 0.036 | 0.560 |
 | class_b_mild | `s_med_sub_w3` | scalar | 100 | 28.0 | 0.876 | 0.069 | 0.833 | 0.036 | 0.298 |
 | class_b_mild | `s_med_sub_w5` | scalar | 100 | 28.0 | 0.856 | 0.069 | 0.833 | 0.036 | 0.301 |
 | class_b_mild | `and_s1_elite_std` | and_gate | 100 | 28.0 | 0.787 | 0.528 | 0.950 | 0.071 | 0.510 |
@@ -48,6 +53,7 @@
 | class_b_moderate | `s_1step` | scalar | 100 | 28.0 | 0.614 | 0.208 | 0.682 | 0.250 | 0.303 |
 | class_b_moderate | `s_plan_norm` | scalar | 100 | 28.0 | 0.638 | 0.653 | 0.783 | 0.464 | 0.475 |
 | class_b_moderate | `s_cos` | scalar | 100 | 28.0 | 0.556 | 0.375 | 0.771 | 0.286 | 0.388 |
+| class_b_moderate | `goal_cost` | scalar | 100 | 28.0 | 0.845 | 0.431 | 0.969 | 0.036 | 0.560 |
 | class_b_moderate | `s_med_sub_w3` | scalar | 100 | 28.0 | 0.487 | 0.097 | 0.636 | 0.143 | 0.293 |
 | class_b_moderate | `s_med_sub_w5` | scalar | 100 | 28.0 | 0.487 | 0.125 | 0.600 | 0.214 | 0.286 |
 | class_b_moderate | `and_s1_elite_std` | and_gate | 100 | 28.0 | 0.763 | 0.611 | 0.917 | 0.143 | 0.544 |
@@ -57,6 +63,7 @@
 | class_b_severe | `s_1step` | scalar | 100 | 28.0 | 0.567 | 0.944 | 0.739 | 0.857 | 0.555 |
 | class_b_severe | `s_plan_norm` | scalar | 100 | 28.0 | 0.476 | 0.986 | 0.740 | 0.893 | 0.590 |
 | class_b_severe | `s_cos` | scalar | 100 | 28.0 | 0.460 | 0.944 | 0.731 | 0.893 | 0.551 |
+| class_b_severe | `goal_cost` | scalar | 100 | 28.0 | 0.845 | 0.431 | 0.969 | 0.036 | 0.560 |
 | class_b_severe | `s_med_sub_w3` | scalar | 100 | 28.0 | 0.353 | 0.736 | 0.688 | 0.857 | 0.457 |
 | class_b_severe | `s_med_sub_w5` | scalar | 100 | 28.0 | 0.347 | 0.764 | 0.688 | 0.893 | 0.463 |
 | class_b_severe | `and_s1_elite_std` | and_gate | 100 | 28.0 | 0.775 | 0.611 | 0.917 | 0.143 | 0.546 |

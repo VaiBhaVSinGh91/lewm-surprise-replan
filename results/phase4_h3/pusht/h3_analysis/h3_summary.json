@@ -1,6 +1,6 @@
 {
   "mode": "h3",
-  "phase4_dir": "outputs/phase4_h3/pusht",
+  "phase4_dir": "results\\phase4_h3\\pusht",
   "env_label": "pusht",
   "n_boot": 1000,
   "target_budget_ratio": 0.5,
@@ -587,7 +587,9 @@
       "strategies": {
         "adarep": {
           "num_points": 4,
-          "aucsc": 1.2266666666666661,
+          "aucsc": 8.363636363636363,
+          "cem_min": 3.08,
+          "cem_max": 3.52,
           "budget_50pct_point": {
             "regime": "class_c",
             "strategy": "adarep",
@@ -622,6 +624,8 @@
         "fixed_k": {
           "num_points": 4,
           "aucsc": 6.013333333333334,
+          "cem_min": 1.92,
+          "cem_max": 4.92,
           "budget_50pct_point": {
             "regime": "class_c",
             "strategy": "fixed_k",
@@ -655,7 +659,9 @@
         },
         "fixed_surprise": {
           "num_points": 4,
-          "aucsc": 2.0466666666666655,
+          "aucsc": 8.297297297297296,
+          "cem_min": 2.72,
+          "cem_max": 3.46,
           "budget_50pct_point": {
             "regime": "class_c",
             "strategy": "fixed_surprise",
@@ -689,7 +695,9 @@
         },
         "planner_cost": {
           "num_points": 4,
-          "aucsc": 8.96,
+          "aucsc": 11.586206896551724,
+          "cem_min": 2.38,
+          "cem_max": 4.7,
           "budget_50pct_point": {
             "regime": "class_c",
             "strategy": "planner_cost",
@@ -723,7 +731,9 @@
         },
         "random": {
           "num_points": 4,
-          "aucsc": 11.266666666666666,
+          "aucsc": 13.0,
+          "cem_min": 1.92,
+          "cem_max": 4.52,
           "budget_50pct_point": {
             "regime": "class_c",
             "strategy": "random",
@@ -1332,7 +1342,9 @@
       "strategies": {
         "adarep": {
           "num_points": 4,
-          "aucsc": 2.5733333333333324,
+          "aucsc": 6.225806451612903,
+          "cem_min": 3.44,
+          "cem_max": 4.68,
           "budget_50pct_point": {
             "regime": "class_d",
             "strategy": "adarep",
@@ -1367,6 +1379,8 @@
         "fixed_k": {
           "num_points": 4,
           "aucsc": 5.426666666666667,
+          "cem_min": 1.92,
+          "cem_max": 4.92,
           "budget_50pct_point": {
             "regime": "class_d",
             "strategy": "fixed_k",
@@ -1400,7 +1414,9 @@
         },
         "fixed_surprise": {
           "num_points": 4,
-          "aucsc": 4.48,
+          "aucsc": 8.0,
+          "cem_min": 2.94,
+          "cem_max": 4.62,
           "budget_50pct_point": {
             "regime": "class_d",
             "strategy": "fixed_surprise",
@@ -1434,7 +1450,9 @@
         },
         "planner_cost": {
           "num_points": 4,
-          "aucsc": 9.133333333333336,
+          "aucsc": 11.416666666666668,
+          "cem_min": 2.38,
+          "cem_max": 4.78,
           "budget_50pct_point": {
             "regime": "class_d",
             "strategy": "planner_cost",
@@ -1468,7 +1486,9 @@
         },
         "random": {
           "num_points": 4,
-          "aucsc": 8.773333333333333,
+          "aucsc": 10.045801526717556,
+          "cem_min": 1.92,
+          "cem_max": 4.54,
           "budget_50pct_point": {
             "regime": "class_d",
             "strategy": "random",
@@ -2077,7 +2097,9 @@
       "strategies": {
         "adarep": {
           "num_points": 4,
-          "aucsc": 6.134615384615385,
+          "aucsc": 31.899999999999995,
+          "cem_min": 2.04,
+          "cem_max": 2.64,
           "budget_50pct_point": {
             "regime": "clean",
             "strategy": "adarep",
@@ -2112,6 +2134,8 @@
         "fixed_k": {
           "num_points": 4,
           "aucsc": 12.455128205128204,
+          "cem_min": 1.74,
+          "cem_max": 4.86,
           "budget_50pct_point": {
             "regime": "clean",
             "strategy": "fixed_k",
@@ -2145,7 +2169,9 @@
         },
         "fixed_surprise": {
           "num_points": 4,
-          "aucsc": 5.762820512820512,
+          "aucsc": 31.000000000000004,
+          "cem_min": 1.82,
+          "cem_max": 2.4,
           "budget_50pct_point": {
             "regime": "clean",
             "strategy": "fixed_surprise",
@@ -2179,7 +2205,9 @@
         },
         "planner_cost": {
           "num_points": 4,
-          "aucsc": 20.865384615384613,
+          "aucsc": 31.298076923076927,
+          "cem_min": 2.08,
+          "cem_max": 4.16,
           "budget_50pct_point": {
             "regime": "clean",
             "strategy": "planner_cost",
@@ -2213,7 +2241,9 @@
         },
         "random": {
           "num_points": 4,
-          "aucsc": 19.205128205128204,
+          "aucsc": 22.6969696969697,
+          "cem_min": 1.74,
+          "cem_max": 4.38,
           "budget_50pct_point": {
             "regime": "clean",
             "strategy": "random",
@@ -2241,5 +2271,5 @@
       }
     }
   },
-  "figure4_path": "outputs/phase4_h3/pusht/h3_analysis/figure4_pareto_pusht.png"
+  "figure4_path": "results\\phase4_h3\\pusht\\h3_analysis\\figure4_pareto_pusht.png"
 }

@@ -35,7 +35,7 @@
 \maketitle
 
 \begin{abstract}
-Compact Joint-Embedding Predictive Architectures (JEPAs) such as LeWorldModel (LeWM) exhibit sharp latent prediction-error (``surprise'') spikes under synthetic violation-of-expectation (VoE) teleportation tests, raising the question of whether online latent surprise can serve as a runtime failure detector and adaptive replanning trigger during Model Predictive Control (MPC). Across more than 5,800 evaluated episodes in \texttt{stable-worldmodel} on Kaggle T4$\times$2 GPUs, we test three hypotheses with clean-success split-conformal calibration and strict Cross-Entropy Method (CEM) compute accounting. First (\textbf{H1}), on contact-rich \texttt{PushT-v1} ($N=200$), online surprise strongly predicts episode failure---outperforming planner goal cost ($0.894$ plan-horizon AUROC and $0.865$ 1-step AUROC vs.\ $0.818$), with $0.773$ AUROC within the first two macro-steps and $0.529$ time-varying true-positive rate at $0.062$ false-positive rate---whereas on smooth \texttt{ReacherDMControl-v0} ($N=150$) it drops to $0.522$, revealing a dynamics-slip vs.\ horizon-myopia split. Second (\textbf{H2}), structured transient moving patches (\texttt{Class~B}) barely affect \texttt{PushT-v1} success ($32.0\% \to 28.0\%$) yet collapse 1-step surprise AUROC ($0.865 \to 0.567$) and inflate benign-OOD false alarms from $0.031$ to $0.857$; comparing against frozen DINOv2-based \texttt{dinowm\_noprop} ($N=300$) shows that frozen patch tokens survive static hue shifts (\texttt{Class~A}: $0.000$ benign FPR, $16\%\text{--}18\%$ SR vs.\ LeWM's $32\% \to 3\%$ collapse) but suffer $1.000$ benign FPR under severe moving patches while running $\sim$122$\times$ slower. Third (\textbf{H3}), because LeWM's CEM objective scores only the terminal horizon step, any early replanning shifts the arrival window forward and underperforms open-loop $K=5$ ($11.0\%$ at $1.92$ CEM calls vs.\ $6.0\%\text{--}7.0\%$ at $3.01\text{--}3.22$ CEM calls under physical shocks), while visual distractors waste $+20.9\%$ to $+26.7\%$ extra CEM calls in naive surprise triggers. Finally, zero-retraining inference fixes---FIPER-style AND-gating with planner goal cost offline, and median-subtracted goal-progress gating online---cut severe \texttt{Class~B} benign-OOD FPR from $0.857$ to $0.071$ ($-78.6$\,pp) and eliminate visual-distractor CEM inflation ($3.64 \to 2.60$ CEM calls).
+Compact Joint-Embedding Predictive Architectures (JEPAs) such as LeWorldModel (LeWM) exhibit sharp latent prediction-error (``surprise'') spikes under synthetic violation-of-expectation (VoE) teleportation tests, raising the question of whether online latent surprise can serve as a runtime failure detector and adaptive replanning trigger during Model Predictive Control (MPC). Across more than 5,800 evaluated episodes in \texttt{stable-worldmodel} on Kaggle T4$\times$2 GPUs, we test three hypotheses with clean-success split-conformal calibration and strict Cross-Entropy Method (CEM) compute accounting. First (\textbf{H1}), on contact-rich \texttt{PushT-v1} ($N=200$), online surprise strongly predicts episode failure---outperforming planner goal cost ($0.894$ plan-horizon AUROC and $0.865$ 1-step AUROC vs.\ $0.818$), with $0.773$ AUROC within the first two macro-steps and $0.471$ global conformal true-positive rate at $0.062$ false-positive rate ($0.279$ trajectory-level time-varying TPR at $0.000$ FPR)---whereas on smooth \texttt{ReacherDMControl-v0} ($N=150$) it drops to $0.522$, revealing a dynamics-slip vs.\ horizon-myopia split. Second (\textbf{H2}), structured transient moving patches (\texttt{Class~B}) barely affect \texttt{PushT-v1} success ($32.0\% \to 28.0\%$) yet collapse 1-step surprise AUROC ($0.865 \to 0.567$) and inflate benign-OOD false alarms from $0.031$ to $0.857$; comparing against frozen DINOv2-based \texttt{dinowm\_noprop} ($N=300$) shows that frozen patch tokens survive static hue shifts (\texttt{Class~A}: $0.000$ benign FPR, $16\%\text{--}18\%$ SR vs.\ LeWM's $32\% \to 3\%$ collapse) but suffer $1.000$ benign FPR under severe moving patches while running $97.5\times$ slower in aggregate throughput ($0.45$ vs.\ $43.89$\,eps/min). Third (\textbf{H3}), because LeWM's CEM objective scores only the terminal horizon step, any early replanning shifts the arrival window forward and underperforms open-loop $K=5$ ($11.0\%$ at $1.92$ CEM calls vs.\ $6.0\%\text{--}7.0\%$ at $3.01\text{--}3.22$ CEM calls under physical shocks), while visual distractors waste $+20.9\%$ to $+26.7\%$ extra CEM calls in naive surprise triggers. Finally, zero-retraining inference fixes---FIPER-style AND-gating with planner goal cost offline, and median-subtracted goal-progress gating online---cut severe \texttt{Class~B} benign-OOD FPR from $0.857$ to $0.071$ ($-78.6$\,pp) while outperforming standalone goal cost in failure recall ($0.556$ vs.\ $0.431$), and eliminate visual-distractor CEM inflation online ($3.64 \to 2.60$ CEM calls).
 \end{abstract}
 
 \section{Introduction}
@@ -47,7 +47,7 @@ However, VoE physics probes leave two deployment questions unanswered:
   \item \textbf{Visual distractor fragility and adaptive MPC (H2 \& H3):} Does that surprise signal survive structured visual distractors (static color shifts vs.\ transient moving patches) without flooding benign rollouts with false alarms, and can surprise-triggered replanning beat fixed-interval MPC at equal CEM compute under physical shocks?
 \end{enumerate}
 
-\paragraph{Contributions and explicit non-claims.} We provide: (i) an instrumented, masked sub-batch MPC harness on \texttt{stable-worldmodel}~\cite{maes2026swm} supporting both \texttt{lewm} and \texttt{dinowm\_noprop} without downloading multi-GB training datasets; (ii) online step-level split-conformal calibration (global and time-varying bands on clean successes only) measuring lead time and benign-OOD false-positive rate (FPR); (iii) a compute-matched evaluation of fixed-interval, random, planner-cost, fixed-surprise, and AdaReP-style~\cite{cheng2026adarep} triggers across separated physical and visual perturbations; and (iv) zero-retraining inference fixes validated both offline and online. We do \emph{not} claim novelty for uncertainty-triggered MPC~\cite{imagination2021,cheng2026adarep} or trajectory-level MSE histograms under visual shift~\cite{maes2026swm,optta2026}; our contribution lies in step-level conformal failure monitoring, benign-OOD separation, negative-result diagnosis of terminal-cost CEM replanning, and architectural comparison between compact end-to-end JEPA+SIGReg and frozen DINOv2 patch-token world models.
+\paragraph{Contributions and explicit non-claims.} We provide: (i) an instrumented, masked sub-batch MPC harness on \texttt{stable-worldmodel}~\cite{maes2026swm} supporting both \texttt{lewm} and \texttt{dinowm\_noprop} without downloading multi-GB training datasets; (ii) online step-level split-conformal calibration (global and trajectory-level time-varying bands on clean successes only) measuring lead time and benign-OOD false-positive rate (FPR); (iii) a compute-matched evaluation of fixed-interval, random, planner-cost, fixed-surprise, and AdaReP-style~\cite{cheng2026adarep} triggers across separated physical and visual perturbations; and (iv) zero-retraining inference fixes validated both offline and online. We do \emph{not} claim novelty for uncertainty-triggered MPC~\cite{imagination2021,cheng2026adarep} or trajectory-level MSE histograms under visual shift~\cite{maes2026swm,optta2026}; our contribution lies in step-level conformal failure monitoring, benign-OOD separation, negative-result diagnosis of terminal-cost CEM replanning, and architectural comparison between compact end-to-end JEPA+SIGReg and frozen DINOv2 patch-token world models.
 
 \section{Related Work}
 \paragraph{Latent JEPA World Models.} DINO-WM~\cite{zhou2024dinowm} plans over frozen DINOv2 patch tokens, trading runtime speed for strong pretrained visual features. PLDM~\cite{sobal2025pldm} and Terver et al.~\cite{terver2025drives} analyze multi-step rollouts and optimizer choices in latent planning, while V-JEPA~2~\cite{assran2025vjepa2} scales action-conditioned JEPA planning. LeWM~\cite{maes2026lewm} removes frozen foundation backbones and trains a compact ViT jointly with SIGReg~\cite{balestriero2025lejepa} from pixels.
@@ -58,35 +58,35 @@ However, VoE physics probes leave two deployment questions unanswered:
 
 \section{Method and Evaluation Protocol}
 \subsection{Macro-Step MPC and Surprise Signals}
-In \texttt{stable-worldmodel}~\cite{maes2026swm}, LeWM chunks actions by \texttt{action\_block} $B=5$ environment steps with planning horizon $H=5$ macro-steps ($25$ env steps) and history window $L=3$. Given encoder $E_\theta(o_t)=z_t$ and predictor $P_\phi$, CEM optimizes macro-actions $a_{t_0:t_0+H-1}^*$ at replan step $t_0$ to minimize terminal latent distance $J(a)=d_{\mathrm{lat}}(\hat{z}_{t_0+H}^{(t_0)}, z_g)^2$ (Euclidean distance in $\mathbb{R}^{192}$ for LeWM; flattened patch distance over $196 \times 384$ DINOv2-small tokens for \texttt{dinowm\_noprop}).
+In \texttt{stable-worldmodel}~\cite{maes2026swm}, LeWM chunks actions by \texttt{action\_block} $B=5$ environment steps with planning horizon $H=5$ macro-steps ($25$ environment steps) and history window $L=3$. Throughout, $\tau \in \{0, 1, \dots, 49\}$ indexes environment steps and $t = \tau / B \in \{0, 1, \dots, 9\}$ indexes latent macro-steps. Given encoder $E_\theta(o_t)=z_t$ and predictor $P_\phi$, CEM optimizes macro-actions $a_{t_0:t_0+H-1}^*$ at replan macro-step $t_0$ to minimize terminal latent distance $J(a)=d_{\mathrm{lat}}(\hat{z}_{t_0+H}^{(t_0)}, z_g)^2$ (Euclidean distance in $\mathbb{R}^{192}$ for LeWM; flattened patch distance over $196 \times 384$ DINOv2-small tokens for \texttt{dinowm\_noprop}).
 
-At every macro-step boundary $t \equiv 0 \pmod B$ ($t>0$), we log:
+At every macro-step boundary $\tau \equiv 0 \pmod B$ ($\tau > 0$, macro-step $t = \tau / B$), we log:
 \begin{itemize}
   \item \textbf{1-step surprise ($s_t^{(1)}$):} $d_{\mathrm{lat}}(P_\phi(z_{t-L:t-1}, a_{t-L:t-1}), z_t)$, stationary across plan age $\Delta t$ at $<0.01\%$ of CEM cost (1 pass vs.\ $45{,}000$ passes per Push-T replan).
   \item \textbf{Age-normalized plan surprise ($\tilde{s}_t^{(\mathrm{plan})}$):} $s_t^{(\mathrm{plan})} / q_{\Delta t}^{\mathrm{clean}}$, dividing cached-rollout drift $d_{\mathrm{lat}}(\hat{z}_t^{(t_0)}, z_t)$ by the clean calibration median at plan age $\Delta t \in \{1,\dots,H\}$.
   \item \textbf{Cosine surprise ($s_t^{(\cos)}$):} $1 - \cos(\hat{z}_t^{(t-1)}, z_t)$, isolating angular drift from norm rescaling.
   \item \textbf{SIGReg shell drift ($r_t$, LeWM only):} $\big|\|z_t\|_2 - \sqrt{d}\big|$ with $d=192$ ($\sqrt{d} \approx 13.86$).
-  \item \textbf{Planner baselines:} terminal goal cost $J_{t_0}^*$, cost stall $\Delta J_{t_0}$, elite action dispersion $\sigma_{t_0}^{\mathrm{elite}}$, and latent distance to goal $\|z_t - z_g\|_2$.
+  \item \textbf{Planner baselines:} terminal goal cost $J_{t_0}^*$, cost stall $\Delta J_{t_0}$, elite action dispersion $\sigma_{t_0}^{\mathrm{elite}}$ (logged on replan steps only), and latent distance to goal $\|z_t - z_g\|_2$.
 \end{itemize}
 
 \subsection{Split-Conformal Calibration without Failure Data}
 Following FIPER~\cite{romer2025fiper} and FAIL-Detect~\cite{xu2025faildetect}, we split clean episodes 50/50 into calibration ($\mathcal{D}_{\mathrm{cal}}$) and test ($\mathcal{D}_{\mathrm{test}}$), calibrating thresholds \emph{only} on clean successes $\mathcal{D}_{\mathrm{cal}}^+$:
 \begin{align}
-  \eta_\alpha &= \mathrm{Quantile}_{q_\alpha}\!\left(\big\{\max_t u_t^{(\tau)} : \tau \in \mathcal{D}_{\mathrm{cal}}^+\big\}\right), \\
+  \eta_\alpha &= \mathrm{Quantile}_{q_\alpha}\!\left(\big\{\max_t u_t^{(\omega)} : \omega \in \mathcal{D}_{\mathrm{cal}}^+\big\}\right), \\
   q_\alpha &= \frac{\lceil (1-\alpha)(N_{\mathrm{cal}}^+ + 1)\rceil}{N_{\mathrm{cal}}^+},
 \end{align}
-for $\alpha \in \{0.05, 0.10\}$. We also fit time-varying conformal bands $\eta_{\alpha,t}$ per macro-step bin, pooling all late steps with active calibration count $N_{\mathrm{cal},t}^+ < 25$ into a single tail bin so finite-sample quantiles never degenerate. Under Phase~3 distractors, all clean thresholds remain strictly frozen, allowing measurement of \textbf{benign-OOD FPR}---the alarm rate restricted strictly to distracted rollouts that still succeed. All confidence intervals use $1{,}000$ paired episode-level bootstrap resamples.
+for $\alpha \in \{0.05, 0.10\}$, clamping the order-statistic index to $N_{\mathrm{cal}}^+$ whenever $\lceil (1-\alpha)(N_{\mathrm{cal}}^+ + 1)\rceil > N_{\mathrm{cal}}^+$ (for \texttt{dinowm\_noprop} with $N_{\mathrm{cal}}^+=8$, this yields finite-sample coverage $8/9$, i.e., $\alpha_{\mathrm{eff}} \approx 0.111$). We also fit trajectory-level time-varying conformal bands $\eta_{\alpha,b} = \mu_b + q_{\mathrm{traj},\alpha}\,\sigma_b$ per macro-step bin $b$: step-dense signals are deduplicated to one value per macro-step, late bins with active count $N_{\mathrm{cal},b}^+ < 25$ are pooled into a single tail bin, and $q_{\mathrm{traj},\alpha}$ is calibrated via Eq.~(1)--(2) over leave-one-episode-out standardized trajectory maxima so episode-level FPR targets $\alpha$. Under Phase~3 distractors, all clean thresholds remain strictly frozen, allowing measurement of \textbf{benign-OOD FPR}---the alarm rate restricted strictly to distracted rollouts that still succeed. All confidence intervals use $1{,}000$ paired episode-level bootstrap resamples.
 
 \subsection{Perturbation Taxonomy and Replanning Triggers}
-All perturbations are pure deterministic functions of $(\text{episode\_seed}, t)$:
+All perturbations are pure deterministic functions of $(\text{episode\_seed}, \tau)$:
 \begin{itemize}
   \item \textbf{Class~A (Static visual):} OpTTA-aligned RGB$\to$HSV$\to$RGB hue shifts ($10^\circ, 20^\circ, 30^\circ$ for mild/moderate/severe) applied identically to observations and goal image.
-  \item \textbf{Class~B (Transient visual):} A moving high-contrast checkerboard patch crossing the $224\times 224$ observation frame during macro-steps $t \in [10, 25)$ ($10\%, 18\%, 28\%$ frame width), leaving goals untouched.
-  \item \textbf{Class~C (Physical shock):} A deterministic block impulse ($55\text{\,px} + 0.45\text{\,rad}$) injected at $t=10$, calibrated on disjoint validation seeds \texttt{200--219}.
+  \item \textbf{Class~B (Transient visual):} A moving high-contrast checkerboard patch crossing the $224\times 224$ observation frame during environment steps $\tau \in [10, 25)$ (macro-steps $t \in \{2, 3, 4\}$; $10\%, 18\%, 28\%$ frame width), leaving goals untouched.
+  \item \textbf{Class~C (Physical shock):} A deterministic block impulse ($55\text{\,px} + 0.45\text{\,rad}$) injected at environment step $\tau=10$ (macro-step $t=2$), calibrated on disjoint validation seeds \texttt{200--219}.
   \item \textbf{Class~D (Combined):} Class~C physical shock plus Class~B moderate moving patch.
 \end{itemize}
 
-In Phase~4, triggers execute via masked sub-batch CEM replanning at macro-step boundaries with ceiling $K_{\max}=5$: \textbf{Fixed-$K$} ($K \in \{2,3,4,5\}$), \textbf{Random} (Bernoulli $p \in \{0, 0.1, 0.2, 0.35\}$ with isolated RNG), \textbf{Planner-Cost} ($\sigma_{t_0}^{\mathrm{elite}} > \tau_\sigma$), \textbf{Fixed-Surprise} ($s_t^{(1)} > \tau_s$), and \textbf{AdaReP}~\cite{cheng2026adarep}:
+In Phase~4, triggers execute via masked sub-batch CEM replanning at macro-step boundaries with ceiling $K_{\max}=5$: \textbf{Fixed-$K$} ($K \in \{2,3,4,5\}$), \textbf{Random} (Bernoulli $p \in \{0, 0.1, 0.2, 0.35\}$ with isolated RNG), \textbf{Planner-Cost} (shortened-trust-horizon rule conditioned on the last replan's elite dispersion $\sigma_{t_0}^{\mathrm{elite}} > \tau_\sigma$), \textbf{Fixed-Surprise} ($s_t^{(1)} > \tau_s$), and \textbf{AdaReP}~\cite{cheng2026adarep}:
 \begin{align}
   \epsilon_t &= \epsilon_0 \exp(-\alpha_\delta \bar{d}_t)\exp(-\alpha_L \bar{L}_{t-1}), \\
   \hat{L}_{t-1} &= \frac{\|z_t - z_{t-1}\|_2}{\|a_{t-1}\|_2 + 10^{-6}},
@@ -96,7 +96,7 @@ with EMA-smoothed $\bar{d}_t, \bar{L}_{t-1}$ ($\alpha_\delta=0.06, \alpha_L=0.03
 \section{Experiments and Results}
 
 \subsection{Phase 1: Reproduction, Precision Parity, and VoE Sanity}
-\paragraph{Online Goal \& Action-Scaler Audit.} Evaluating pretrained LeWM checkpoints without multi-GB HDF5 datasets initially yielded $0.0\%$ SR on \texttt{PushT-v1} because (i) \texttt{eval.py} fits a \texttt{StandardScaler} on expert actions ($\text{std}\approx[0.208, 0.206]$ vs.\ $1.0$ unscaled), and (ii) \texttt{PushT.\_set\_goal\_state} omits updating the rendered green target pose. Restoring the expert action scaler and syncing near-block online rollout goals (\texttt{online\_pusht\_near\_block}) recovered $42.0\%$ SR ($21/50$, $58\%$ failure rate---ideal for H1 calibration) at $43.89$\,eps/min across Kaggle T4$\times$2 (\texttt{fp16} gave $1.96\times$ speedup over \texttt{fp32} at $214.7$\,MB peak VRAM). On \texttt{ReacherDMControl-v0}, \texttt{goal\_offset\_steps=25} yielded $4.0\%$ SR due to $\sim 1.70$\,rad goal distance against a tight $0.05$\,rad tolerance; setting \texttt{goal\_offset\_steps=10} in Phase~2 yielded $36.7\%$ SR ($55/150$ at $28.75$\,eps/min). Mid-episode VoE teleportation at $t=10$ ($10$ episodes) spiked $s_t^{(1)}$ by $8.20\times$ ($100\%$ spiked) and kept all \texttt{BatchNorm1d} layers strictly in eval mode (\texttt{B=1} vs.\ \texttt{B=4} diff $9.8\times 10^{-4}$).
+\paragraph{Online Goal \& Action-Scaler Audit.} Evaluating pretrained LeWM checkpoints without multi-GB HDF5 datasets initially yielded $0.0\%$ SR on \texttt{PushT-v1} because (i) \texttt{eval.py} fits a \texttt{StandardScaler} on expert actions ($\text{std}\approx[0.208, 0.206]$ vs.\ $1.0$ unscaled), and (ii) \texttt{PushT.\_set\_goal\_state} omits updating the rendered green target pose. Restoring the expert action scaler and syncing near-block online rollout goals (\texttt{online\_pusht\_near\_block}) recovered $42.0\%$ SR ($21/50$, $58\%$ failure rate---ideal for H1 calibration) at $43.89$\,eps/min across Kaggle T4$\times$2 (\texttt{fp16} gave $1.96\times$ speedup over \texttt{fp32} at $214.7$\,MB peak VRAM). On \texttt{ReacherDMControl-v0}, \texttt{goal\_offset\_steps=25} yielded $4.0\%$ SR due to $\sim 1.70$\,rad goal distance against a tight $0.05$\,rad tolerance; setting \texttt{goal\_offset\_steps=10} in Phase~2 yielded $36.7\%$ SR ($55/150$ at $28.75$\,eps/min). Mid-episode VoE teleportation at $\tau=10$ ($10$ episodes) spiked $s_t^{(1)}$ by $8.20\times$ ($100\%$ spiked) and kept all \texttt{BatchNorm1d} layers strictly in eval mode (\texttt{B=1} vs.\ \texttt{B=4} diff $9.8\times 10^{-4}$).
 
 \subsection{Phase 2: Online Failure Prediction on Clean Episodes (H1)}
 Table~\ref{tab:h1} and Figure~\ref{fig:h1} summarize clean failure prediction across \texttt{PushT-v1} ($N=200$, $35.0\%$ SR, $N_{\mathrm{cal}}^+=38$, $N_{\mathrm{test}}=100$) and \texttt{ReacherDMControl-v0} ($N=150$, $36.7\%$ SR, $N_{\mathrm{cal}}^+=27$, $N_{\mathrm{test}}=75$).
@@ -105,41 +105,41 @@ Table~\ref{tab:h1} and Figure~\ref{fig:h1} summarize clean failure prediction ac
 \centering
 \scriptsize
 \setlength{\tabcolsep}{4pt}
-\caption{\textbf{Phase 2 (H1) Clean Failure Prediction and Phase 6 Architectural Comparison.} All thresholds calibrated strictly on clean successes ($\mathcal{D}_{\mathrm{cal}}^+$) at $\alpha=0.05$; \texttt{G-TPR}/\texttt{G-FPR} denote global conformal thresholds and \texttt{TV-TPR}/\texttt{TV-FPR} denote time-varying bands with $N_{\mathrm{cal},t}^+ \ge 25$ tail pooling.}
+\caption{\textbf{Phase 2 (H1) Clean Failure Prediction and Phase 6 Architectural Comparison.} All thresholds calibrated strictly on clean successes ($\mathcal{D}_{\mathrm{cal}}^+$) at $\alpha=0.05$ ($N_{\mathrm{cal}}^+=8$, $\alpha_{\mathrm{eff}}\approx 0.111$ for DINO-WM); \texttt{G-TPR}/\texttt{G-FPR} denote global conformal thresholds and \texttt{TV-TPR}/\texttt{TV-FPR} denote trajectory-level time-varying bands with $N_{\mathrm{cal},b}^+ \ge 25$ tail pooling.}
 \label{tab:h1}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lllccccccc@{}}
 \toprule
 Model & Env ($N_{\mathrm{test}}$) & Signal & AUROC (95\% CI) & AUPRC & Early$\le$2 & G-TPR & G-FPR & DT ($\downarrow$) & TV-TPR / TV-FPR \\
 \midrule
-LeWM & PushT (100) & $s_t^{(1)}$ (primary) & 0.865 [0.769, 0.941] & 0.905 & 0.741 & 0.044 & 0.031 & 0.340 & 0.529 / 0.062 \\
-LeWM & PushT (100) & $\tilde{s}_t^{(\mathrm{plan})}$ & 0.881 [0.800, 0.945] & 0.938 & 0.748 & 0.441 & 0.062 & 0.374 & 0.706 / 0.125 \\
-LeWM & PushT (100) & $s_t^{(\mathrm{plan})}$ raw & \textbf{0.894} [0.822, 0.954] & \textbf{0.948} & 0.773 & 0.471 & 0.062 & 0.364 & 0.691 / 0.094 \\
-LeWM & PushT (100) & $s_t^{(\cos)}$ & 0.847 [0.746, 0.927] & 0.888 & 0.722 & 0.074 & 0.031 & 0.429 & 0.485 / 0.062 \\
-LeWM & PushT (100) & $J_{t_0}^*$ (goal cost) & 0.818 [0.733, 0.896] & 0.916 & \textbf{0.788} & 0.471 & 0.062 & \textbf{0.080} & 0.662 / 0.062 \\
-LeWM & PushT (100) & $\sigma_{t_0}^{\mathrm{elite}}$ & 0.736 [0.632, 0.826] & 0.874 & 0.600 & 0.368 & 0.031 & 0.224 & 0.515 / 0.094 \\
-LeWM & PushT (100) & $r_t$ (SIGReg drift) & 0.566 [0.443, 0.687] & 0.754 & 0.522 & 0.206 & 0.094 & 0.210 & 0.500 / 0.375 \\
+LeWM & PushT (100) & $s_t^{(1)}$ (primary) & 0.865 [0.769, 0.941] & 0.905 & 0.741 & 0.044 & 0.031 & 0.340 & 0.029 / 0.000 \\
+LeWM & PushT (100) & $\tilde{s}_t^{(\mathrm{plan})}$ & 0.881 [0.800, 0.945] & 0.938 & 0.748 & 0.441 & 0.062 & 0.374 & 0.235 / 0.000 \\
+LeWM & PushT (100) & $s_t^{(\mathrm{plan})}$ raw & \textbf{0.894} [0.822, 0.954] & \textbf{0.948} & 0.773 & 0.471 & 0.062 & 0.364 & 0.279 / 0.000 \\
+LeWM & PushT (100) & $s_t^{(\cos)}$ & 0.847 [0.746, 0.927] & 0.888 & 0.722 & 0.074 & 0.031 & 0.429 & 0.029 / 0.000 \\
+LeWM & PushT (100) & $J_{t_0}^*$ (goal cost) & 0.818 [0.733, 0.896] & 0.916 & \textbf{0.788} & 0.471 & 0.062 & \textbf{0.080} & 0.485 / 0.031 \\
+LeWM & PushT (100) & $\sigma_{t_0}^{\mathrm{elite}}$ & 0.736 [0.632, 0.826] & 0.874 & 0.600 & 0.368 & 0.031 & 0.224 & 0.206 / 0.031 \\
+LeWM & PushT (100) & $r_t$ (SIGReg drift) & 0.566 [0.443, 0.687] & 0.754 & 0.522 & 0.206 & 0.094 & 0.210 & 0.132 / 0.094 \\
 \midrule
-LeWM & Reacher (75) & $s_t^{(1)}$ & 0.522 [0.369, 0.669] & 0.732 & 0.454 & 0.064 & 0.000 & 0.578 & 0.362 / 0.250 \\
-LeWM & Reacher (75) & $s_t^{(\mathrm{plan})}$ raw & 0.654 [0.499, 0.783] & 0.786 & 0.426 & 0.085 & 0.036 & 0.689 & 0.234 / 0.036 \\
+LeWM & Reacher (75) & $s_t^{(1)}$ & 0.522 [0.369, 0.669] & 0.732 & 0.454 & 0.064 & 0.000 & 0.578 & 0.043 / 0.000 \\
+LeWM & Reacher (75) & $s_t^{(\mathrm{plan})}$ raw & 0.654 [0.499, 0.783] & 0.786 & 0.426 & 0.085 & 0.036 & 0.689 & 0.000 / 0.000 \\
 LeWM & Reacher (75) & $J_{t_0}^*$ (goal cost) & 0.466 [0.323, 0.609] & 0.643 & 0.473 & 0.043 & 0.000 & 0.510 & 0.043 / 0.000 \\
 \midrule
-DINO-WM & PushT (50) & $s_t^{(1)}$ & 0.720 [0.535, 0.877] & 0.938 & 0.545 & 0.310 & 0.000 & 0.345 & 0.595 / 0.125 \\
-DINO-WM & PushT (50) & $\tilde{s}_t^{(\mathrm{plan})}$ & 0.717 [0.520, 0.862] & 0.940 & 0.562 & 0.167 & 0.000 & 0.350 & 0.262 / 0.000 \\
-DINO-WM & PushT (50) & $J_{t_0}^*$ (goal cost) & \textbf{0.851} [0.702, 0.972] & \textbf{0.969} & \textbf{0.830} & 0.524 & 0.125 & \textbf{0.046} & 0.524 / 0.125 \\
+DINO-WM & PushT (50) & $s_t^{(1)}$ & 0.720 [0.535, 0.877] & 0.938 & 0.545 & 0.310 & 0.000 & 0.345 & 0.310 / 0.000 \\
+DINO-WM & PushT (50) & $\tilde{s}_t^{(\mathrm{plan})}$ & 0.717 [0.520, 0.862] & 0.940 & 0.562 & 0.167 & 0.000 & 0.350 & 0.024 / 0.000 \\
+DINO-WM & PushT (50) & $J_{t_0}^*$ (goal cost) & \textbf{0.851} [0.702, 0.972] & \textbf{0.969} & \textbf{0.830} & 0.524 & 0.125 & \textbf{0.046} & 0.214 / 0.000 \\
 \bottomrule
 \end{tabular}%
 }
 \end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/fig1_pusht.png}
+  \includegraphics[width=0.92\textwidth]{figures/fig1_pusht.png}
   \caption{\textbf{Phase 2 (H1) on PushT-v1:} ROC/PR curves and representative true-positive dynamics-slip vs.\ false-negative horizon-myopia episode timelines.}
   \label{fig:h1}
-\end{figure}
+\end{figure*}
 
-On \textbf{PushT-v1}, surprise outperforms planner baselines ($0.894$ / $0.881$ / $0.865$ AUROC vs.\ $0.818$ for $J_{t_0}^*$ and $0.736$ for $\sigma_{t_0}^{\mathrm{elite}}$). Notably, a single high-surprise clean success pushes the global max-over-episode threshold for $s_t^{(1)}$ to $\eta_{0.05}=10.78$ (G-TPR $0.044$), whereas time-varying conformal calibration $\eta_{0.05,t}$ recovers \textbf{$0.529$ TPR at $0.062$ FPR} with normalized detection time $\mathrm{DT}=0.255$ (and global $\alpha=0.10$ gives $0.691$ TPR at $0.062$ FPR, precision $0.959$). Length-matched early evaluation ($\text{macro\_step}\le 2$) already yields $0.741\text{--}0.773$ AUROC. Conversely, on smooth \textbf{ReacherDMControl-v0}, $s_t^{(1)}$ drops to $0.522$ AUROC: failures arise from tight $0.05$\,rad terminal accuracy misses without contact shocks, validating H1's domain specificity.
+On \textbf{PushT-v1}, surprise outperforms planner baselines ($0.894$ / $0.881$ / $0.865$ AUROC vs.\ $0.818$ for $J_{t_0}^*$ and $0.736$ for $\sigma_{t_0}^{\mathrm{elite}}$). At $\alpha=0.05$, a single high-surprise clean success pushes the $s_t^{(1)}$ threshold to $\eta_{0.05}=10.78$ (G-TPR $0.044$, TV-TPR $0.029$ at $0.000$ TV-FPR), whereas relaxing to $\alpha=0.10$ recovers $0.691$ TPR at $0.062$ FPR (precision $0.959$). Meanwhile, plan-horizon surprise $s_t^{(\mathrm{plan})}$ achieves $0.471$ G-TPR at $0.062$ G-FPR (precision $0.941$) and $0.279$ trajectory-level TV-TPR at $0.000$ TV-FPR, while trajectory-level bands strictly control FPR ($\le 0.031$ across all surprise and planner signals on Push-T; $0.000$ on Reacher). Length-matched early evaluation ($\text{macro\_step}\le 2$) already yields $0.741\text{--}0.773$ AUROC. Because $J_{t_0}^*$ is evaluated at $\tau=0$ prior to action execution whereas $s_t^{(1)}$ first fires at $\tau=5$, $J_{t_0}^*$ achieves the earliest detection time ($\mathrm{DT}=0.080$, TV-TPR $0.485$ at $0.031$ TV-FPR) by flagging hard initial configurations while $s_t^{(1)}$ captures mid-rollout contact slips. Conversely, on smooth \textbf{ReacherDMControl-v0}, $s_t^{(1)}$ drops to $0.522$ AUROC: failures arise from tight $0.05$\,rad terminal accuracy misses without contact shocks, validating H1's domain specificity.
 
 \subsection{Phase 3: Distractor Robustness \& Benign-OOD Audit (H2)}
 Evaluating frozen clean thresholds across $600$ distracted Push-T episodes and $225$ Reacher episodes reveals a sharp dissociation between static appearance shifts and transient spatial distractors (Table~\ref{tab:h2}, Figures~\ref{fig:h2}--\ref{fig:geom}).
@@ -148,7 +148,7 @@ Evaluating frozen clean thresholds across $600$ distracted Push-T episodes and $
 \centering
 \scriptsize
 \setlength{\tabcolsep}{4pt}
-\caption{\textbf{Phase 3 (H2) \& Phase 6 Distractor Robustness with Frozen Clean Thresholds (\texttt{PushT-v1}).} Benign-OOD FPR measures false alarms strictly on distracted episodes that still succeed ($\alpha=0.05$ global threshold).}
+\caption{\textbf{Phase 3 (H2) \& Phase 6 Distractor Robustness with Frozen Clean Thresholds (\texttt{PushT-v1}).} Benign-OOD FPR measures false alarms strictly on distracted episodes that still succeed ($\alpha=0.05$ global threshold; $\alpha_{\mathrm{eff}}\approx 0.111$ for DINO-WM with $N_{\mathrm{cal}}^+=8$).}
 \label{tab:h2}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llcccccccc@{}}
@@ -175,19 +175,19 @@ DINO-WM & Class~B Sev (0.28) & 16.0 & 0.542 & \textbf{1.000} & 0.583 & \textbf{1
 }
 \end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/fig2_h2_pusht.png}
+  \includegraphics[width=\textwidth]{figures/fig2_h2_pusht.png}
   \caption{\textbf{Phase 3 (H2) Severity Sweep on PushT-v1:} Class~A hue collapses planning SR while Class~B moving patches preserve SR ($28\%$) yet inflate benign-OOD FPR to $0.857$.}
   \label{fig:h2}
-\end{figure}
+\end{figure*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/fig3_geom_pusht.png}
-  \caption{\textbf{Phase 3 Latent Geometry Diagnostic:} Class~B ejects latents off the SIGReg shell ($r_t: 1.07 \to 2.86$) and spikes $s_t^{(1)}$ ($10.74$) strictly inside the active patch window ($t \in [10, 25)$).}
+  \includegraphics[width=\textwidth]{figures/fig3_geom_pusht.png}
+  \caption{\textbf{Phase 3 Latent Geometry Diagnostic:} Class~B ejects latents off the SIGReg shell ($r_t: 1.07 \to 2.86$) and spikes $s_t^{(1)}$ ($10.74$) strictly inside the active patch window ($\tau \in [10, 25)$).}
   \label{fig:geom}
-\end{figure}
+\end{figure*}
 
 Under \textbf{Class~A} static hue shifts, LeWM planning SR collapses ($32.0\% \to 5.0\% \to 3.0\%$), whereas under \textbf{Class~B} transient moving patches planning SR barely changes ($32.0\% \to 28.0\%$). Yet Class~B collapses $s_t^{(1)}$ AUROC ($0.865 \to 0.567$) and inflates \textbf{benign-OOD FPR from $0.031$ to $0.250$ (moderate) and $0.857$ (severe)}---even cosine surprise $s_t^{(\cos)}$ degrades to $0.460$ AUROC / $0.893$ benign FPR. In contrast, planner goal cost $J_{t_0}^*$ retains $0.845$ AUROC and $0.036$ benign-OOD FPR. We therefore select \texttt{class\_b\_moderate} for Phase~4 combined stress testing. On \texttt{ReacherDMControl-v0}, Class~A drops SR ($37.3\% \to 16.0\%$) with $0.000\text{--}0.056$ benign FPR, while Class~B moderate maintains $33.3\%$ SR and $0.040$ benign FPR.
 
@@ -198,28 +198,28 @@ Figure~\ref{fig:h3} and Table~\ref{tab:h3} report the $4$-point Pareto sweeps ($
 \centering
 \scriptsize
 \setlength{\tabcolsep}{4pt}
-\caption{\textbf{Phase 4 (H3) \& Phase 5 Live Confirmation on \texttt{PushT-v1} ($N=100$ Paired Test Seeds \texttt{100--199}).} \texttt{AUCSC} is measured on the 50-seed Pareto sweep (\texttt{100--149}); \texttt{SR}, \texttt{$N_{\mathrm{CEM}}$}, and \texttt{$\Delta$} values are measured on the 100-seed confirmation.}
+\caption{\textbf{Phase 4 (H3) \& Phase 5 Live Confirmation on \texttt{PushT-v1} ($N=100$ Paired Test Seeds \texttt{100--199}).} \texttt{Sweep AUCSC} is span-normalized mean SR over each strategy's covered $N_{\mathrm{CEM}}$ range on the 50-seed sweep (\texttt{100--149}); \texttt{SR}, \texttt{$N_{\mathrm{CEM}}$}, and \texttt{$\Delta$} values (with 95\% paired bootstrap CIs where evaluated) are measured on the 100-seed confirmation.}
 \label{tab:h3}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llcccccc@{}}
 \toprule
-Regime & Strategy (Confirm Point) & Sweep AUCSC & SR (\%) & Mean $N_{\mathrm{CEM}}$ & $\Delta$SR vs.\ Frontier & $\Delta$SR vs.\ $K=5$ & $\Delta N_{\mathrm{CEM}}$ vs.\ FS \\
+Regime & Strategy (Confirm Point) & Sweep AUCSC & SR (\%) & Mean $N_{\mathrm{CEM}}$ & $\Delta$SR vs.\ Frontier & $\Delta$SR vs.\ $K=5$ (95\% CI) & $\Delta N_{\mathrm{CEM}}$ vs.\ FS \\
 \midrule
 Class~C & Fixed-$K$ ($K=5$) & 6.0 & \textbf{11.0} & \textbf{1.92} & 0.0 & --- & $-1.09$ \\
 Class~C & Fixed-$K$ ($K=4$) & 6.0 & 6.0 & 2.90 & 0.0 & $-5.0$ & $-0.11$ \\
-Class~C & Random ($p=0.15$) & \textbf{11.3} & 7.0 & 3.06 & $+1.0$ & $-4.0$ & $+0.05$ \\
-Class~C & Planner-Cost ($\sigma > 0.21$) & 9.0 & 10.0 & 3.78 & $+4.0$ & $-1.0$ & $+0.77$ \\
-Class~C & Fixed-Surprise ($s_t^{(1)} > 7.0$) & 2.0 & 7.0 & 3.01 & $+1.0$ & $-4.0$ & --- \\
-Class~C & AdaReP ($\epsilon_0 = 11.0$) & 1.2 & 6.0 & 3.22 & $0.0$ & $-5.0$ & $+0.21$ \\
+Class~C & Random ($p=0.15$) & \textbf{13.0} & 7.0 & 3.06 & $+1.0$ & $-4.0\;[-8.0, -1.0]$ & $+0.05$ \\
+Class~C & Planner-Cost ($\sigma > 0.21$) & 11.6 & 10.0 & 3.78 & $+4.0$ & $-1.0\;[-5.0, +2.0]$ & $+0.77$ \\
+Class~C & Fixed-Surprise ($s_t^{(1)} > 7.0$) & 8.3 & 7.0 & 3.01 & $+1.0$ & $-4.0\;[-9.0, +1.0]$ & --- \\
+Class~C & AdaReP ($\epsilon_0 = 11.0$) & 8.4 & 6.0 & 3.22 & $0.0$ & $-5.0\;[-10.0, +1.0]$ & $+0.21$ \\
 Class~C & \textbf{Phase 5: Gated Median+Prog} & --- & 7.0 & 2.67 & $+1.0$ & $-4.0$ & $\mathbf{-0.34}$ \\
 Class~C & Phase 5: Gated Re-eval & --- & 6.0 & 2.84 & $0.0$ & $-5.0$ & $-0.17$ \\
 \midrule
 Class~D & Fixed-$K$ ($K=5$) & 5.4 & \textbf{11.0} & \textbf{1.92} & 0.0 & --- & $-1.72$ \\
 Class~D & Fixed-$K$ ($K=4$) & 5.4 & 4.0 & 2.92 & 0.0 & $-7.0$ & $-0.72$ \\
-Class~D & Random ($p=0.15$) & 8.8 & 4.0 & 3.08 & $0.0$ & $-7.0$ & $-0.56$ \\
-Class~D & Planner-Cost ($\sigma > 0.21$) & \textbf{9.1} & 9.0 & 3.66 & $\mathbf{+5.0}$ & $-2.0$ & $+0.02$ \\
-Class~D & Fixed-Surprise ($s_t^{(1)} > 7.0$) & 4.5 & 7.0 & 3.64 & $+3.0$ & $-4.0$ & --- \\
-Class~D & AdaReP ($\epsilon_0 = 11.0$) & 2.6 & 4.0 & 4.08 & $0.0$ & $-7.0$ & $+0.44$ \\
+Class~D & Random ($p=0.15$) & 10.0 & 4.0 & 3.08 & $0.0$ & $-7.0\;[-12.0, -3.0]$ & $-0.56$ \\
+Class~D & Planner-Cost ($\sigma > 0.21$) & \textbf{11.4} & 9.0 & 3.66 & $\mathbf{+5.0}$ & $-2.0\;[-5.0, 0.0]$ & $+0.02$ \\
+Class~D & Fixed-Surprise ($s_t^{(1)} > 7.0$) & 8.0 & 7.0 & 3.64 & $+3.0$ & $-4.0\;[-10.0, +2.0]$ & --- \\
+Class~D & AdaReP ($\epsilon_0 = 11.0$) & 6.2 & 4.0 & 4.08 & $0.0$ & $-7.0\;[-13.0, -1.0]$ & $+0.44$ \\
 Class~D & \textbf{Phase 5: Gated Median+Prog} & --- & 5.0 & \textbf{2.60} & $+1.0$ & $-6.0$ & $\mathbf{-1.04}$ \\
 Class~D & Phase 5: Gated Re-eval & --- & 3.0 & 3.01 & $-1.0$ & $-8.0$ & $-0.63$ \\
 \bottomrule
@@ -227,48 +227,48 @@ Class~D & Phase 5: Gated Re-eval & --- & 3.0 & 3.01 & $-1.0$ & $-8.0$ & $-0.63$ 
 }
 \end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/fig4_confirm_pusht.png}
+  \includegraphics[width=\textwidth]{figures/fig4_confirm_pusht.png}
   \caption{\textbf{Phase 4 (H3) Compute--Success Curves ($N=100$ Confirmation):} Early replanning degrades performance vs.\ $K=5$ under LeWM's terminal-only CEM objective; at matched $N_{\mathrm{CEM}} > 2$, Planner-Cost outperforms Fixed-$K=4$ by $+4\text{--}5$\,pp while Class~D inflates naive surprise CEM calls.}
   \label{fig:h3}
-\end{figure}
+\end{figure*}
 
-Our Phase~4 result yields a clear \textbf{negative H3 finding relative to open-loop $K=5$}: on clean Push-T ($N=50$), $K=5$ achieves $34.0\%$ SR at $1.74$ CEM calls, whereas denser schedules collapse ($K=4$: $10.0\%$, $K=3$: $8.0\%$, $K=2$: $4.0\%$). Even under Class~C physical shocks ($N=100$), $K=5$ leads ($11.0\%$ at $1.92$ CEM calls) over \texttt{fixed\_surprise\_7.0} ($7.0\%$ at $3.01$) and \texttt{adarep\_11.0} ($6.0\%$ at $3.22$). At matched high-compute budgets ($N_{\mathrm{CEM}} \approx 3.0\text{--}3.8$), \texttt{planner\_cost\_0.21} beats the Fixed-$K$ frontier by $+4.0$\,pp (Class~C) and $+5.0$\,pp (Class~D). Crucially, adding \texttt{class\_b\_moderate} in \textbf{Class~D} inflates naive \texttt{fixed\_surprise\_7.0} CEM calls by $+20.9\%$ ($3.01 \to 3.64$) and \texttt{adarep\_11.0} by $+26.7\%$ ($3.22 \to 4.08$, dropping SR $6.0\% \to 4.0\%$), whereas \texttt{planner\_cost\_0.21} ($3.78 \to 3.66$) remains unaffected.
+Our Phase~4 result yields a clear \textbf{negative H3 finding relative to open-loop $K=5$}: on clean Push-T ($N=50$), $K=5$ achieves $34.0\%$ SR at $1.74$ CEM calls, whereas denser schedules collapse ($K=4$: $10.0\%$, $K=3$: $8.0\%$, $K=2$: $4.0\%$). Even under Class~C physical shocks ($N=100$), $K=5$ leads ($11.0\%$ at $1.92$ CEM calls) over \texttt{fixed\_surprise\_7.0} ($7.0\%$ at $3.01$) and \texttt{adarep\_11.0} ($6.0\%$ at $3.22$). Across the 50-seed sweeps, all adaptive strategies exceed the Fixed-$K$ span-normalized AUCSC ($8.3\text{--}11.6$ vs.\ $6.0$ on Class~C; $6.2\text{--}11.4$ vs.\ $5.4$ on Class~D), and at matched high-compute budgets ($N_{\mathrm{CEM}} \approx 3.0\text{--}3.8$, $N=100$), \texttt{planner\_cost\_0.21} beats the Fixed-$K$ frontier by $+4.0$\,pp (Class~C) and $+5.0$\,pp (Class~D, beating matched Random by $+5.0\,[0.0, +10.0]$\,pp). Crucially, adding \texttt{class\_b\_moderate} in \textbf{Class~D} inflates naive \texttt{fixed\_surprise\_7.0} CEM calls by $+20.9\%$ ($3.01 \to 3.64$) and \texttt{adarep\_11.0} by $+26.7\%$ ($3.22 \to 4.08$, significantly below $K=5$ at $-7.0\,[-13.0, -1.0]$\,pp), whereas \texttt{planner\_cost\_0.21} ($3.78 \to 3.66$) remains unaffected. Because AdaReP updates $\bar{d}_t$ with each step's $s_t^{(1)}$ before evaluating $\epsilon_t = \epsilon_0 \exp(-\alpha_\delta \bar{d}_t)\exp(-\alpha_L \bar{L}_{t-1})$, sustained Class~B patch error shrinks $\epsilon_t$ throughout $\tau \in [10,25)$, inflating CEM calls even more strongly than fixed-threshold surprise.
 
 \subsection{Phase 5: Zero-Retraining Inference Fixes}
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/fig5_fixes_pusht.png}
-  \caption{\textbf{Phase 5 Inference-Time Fixes:} FIPER AND-gating slashes Class~B benign-OOD FPR from $0.857 \to 0.071$ offline, and live median-progress gating cuts Class~D CEM calls from $3.64 \to 2.60$.}
+  \includegraphics[width=\textwidth]{figures/fig5_fixes_pusht.png}
+  \caption{\textbf{Phase 5 Inference-Time Fixes:} FIPER AND-gating slashes Class~B benign-OOD FPR from $0.857 \to 0.071$ offline (matching standalone \texttt{goal\_cost} with $+12.5$\,pp higher recall), and live median-progress gating cuts Class~D CEM calls from $3.64 \to 2.60$.}
   \label{fig:p5}
-\end{figure}
+\end{figure*}
 
-Scoring Phase~3 Parquets offline on CPU (0 GPU hours, Figure~\ref{fig:p5}), FIPER-style AND-gating combining 1-step surprise with planner goal cost (\texttt{and\_s1\_goal\_cost}) slashes \texttt{class\_b\_severe} benign-OOD FPR from \textbf{$0.857 \to 0.071$} ($-78.6$\,pp) while restoring AUROC from $0.567 \to 0.838$ (precision $0.952$), reduces \texttt{class\_b\_moderate} benign FPR from $0.250 \to 0.071$ (AUROC $0.841$), and restores \texttt{class\_a\_severe} AUROC from $0.553 \to 0.931$ ($0.000$ FPR). Online in Phase~4 confirm regimes ($N=100$, Table~\ref{tab:h3}), \textbf{\texttt{gated\_median\_progress}} matches \texttt{fixed\_surprise\_7.0} SR on Class~C ($7.0\%$) with $-0.34$ fewer CEM calls ($2.67$ vs.\ $3.01$) and eliminates Class~D visual-distractor inflation completely ($2.60$ CEM calls vs.\ $3.64$, \textbf{$-1.04$ CEM calls/ep}), outperforming both \texttt{adarep\_11.0} ($4.0\%$) and \texttt{random} ($4.0\%$).
+Scoring Phase~3 Parquets offline on CPU (0 GPU hours, Figure~\ref{fig:p5}), FIPER-style AND-gating combining 1-step surprise with planner goal cost (\texttt{and\_s1\_goal\_cost}) slashes \texttt{class\_b\_severe} benign-OOD FPR from \textbf{$0.857 \to 0.071$} ($-78.6$\,pp) while restoring AUROC from $0.567 \to 0.838$ (precision $0.952$, TWA $0.566$), reduces \texttt{class\_b\_moderate} benign FPR from $0.250 \to 0.071$ (AUROC $0.841$), and restores \texttt{class\_a\_severe} AUROC from $0.553 \to 0.931$ ($0.000$ FPR). Comparing directly against standalone planner goal cost $J_{t_0}^*$ ($0.845$ AUROC, $0.036$ benign-OOD FPR, $0.431$ TPR on moderate/severe Class~B), \texttt{and\_s1\_goal\_cost} achieves $+12.5$\,pp higher failure recall ($0.556$ vs.\ $0.431$) and higher TWA on severe Class~B ($0.566$ vs.\ $0.560$) while lifting clean $s_t^{(1)}$ global recall nearly $10\times$ ($0.044 \to 0.412$). By contrast, rolling median subtraction (\texttt{s\_med\_sub\_w3/w5}) fails offline ($0.857\text{--}0.893$ benign FPR, $0.347\text{--}0.353$ AUROC on severe Class~B) because the single-step onset jump at $\tau=10$ still dominates episode-max scoring. Online in Phase~4 confirm regimes ($N=100$, Table~\ref{tab:h3}), \textbf{\texttt{gated\_median\_progress}} matches \texttt{fixed\_surprise\_7.0} SR on Class~C ($7.0\%$) with $-0.34$ fewer CEM calls ($2.67$ vs.\ $3.01$) and eliminates Class~D visual-distractor inflation completely ($2.60$ CEM calls vs.\ $3.64$, \textbf{$-1.04$ CEM calls/ep}), outperforming both \texttt{adarep\_11.0} ($4.0\%$) and \texttt{random} ($4.0\%$), whereas \texttt{gated\_reeval} (calibrated threshold $80.0$ vs.\ Class~D median shock $78.12$) misses roughly half of genuine shocks ($3.0\%$ SR at $3.01$ CEM calls).
 
 \subsection{Phase 6: LeWM vs.\ Frozen DINO-WM (\texttt{dinowm\_noprop})}
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/fig6_lewm_vs_dinowm.png}
+  \includegraphics[width=\textwidth]{figures/fig6_lewm_vs_dinowm.png}
   \caption{\textbf{Phase 6 Architectural Comparison (PushT-v1):} End-to-end LeWM+SIGReg yields stronger clean failure prediction, while frozen DINOv2 resists static hue shifts yet still suffers $1.000$ benign-OOD FPR under moving patches.}
   \label{fig:p6}
-\end{figure}
+\end{figure*}
 
-Evaluating \texttt{dinowm\_noprop}~\cite{zhou2024dinowm} ($41.7$\,M params, $196 \times 384$ DINOv2-small patch tokens at $196\times 196$ resolution) across $300$ Push-T episodes ($N_{\mathrm{cal}}=50$, $N_{\mathrm{test}}=50$, $0.45$\,eps/min, $4.07$\,GB VRAM---$\sim 122\times$ slower than LeWM) reveals complementary strengths (Tables~\ref{tab:h1}--\ref{tab:h2}, Figure~\ref{fig:p6}):
+Evaluating \texttt{dinowm\_noprop}~\cite{zhou2024dinowm} ($41.7$\,M params, $196 \times 384$ DINOv2-small patch tokens at its native $196\times 196$ resolution using the same expert action scaler as LeWM) across $300$ Push-T episodes ($N_{\mathrm{cal}}=50$, $N_{\mathrm{test}}=50$, $0.45$\,eps/min, $4.07$\,GB VRAM---$97.5\times$ slower in aggregate throughput than LeWM's $43.89$\,eps/min) reveals complementary strengths (Tables~\ref{tab:h1}--\ref{tab:h2}, Figure~\ref{fig:p6}; the $16.0\%$ clean SR reflects \texttt{online\_pusht\_near\_block} difficulty without proprioception):
 \begin{enumerate}
   \item \textbf{H1 dilution in patch space:} DINO-WM's $s_t^{(1)}$ drops to $0.720$ AUROC ($-0.145$ vs.\ LeWM), falling behind its own $J_{t_0}^*$ ($0.851$). Because all $196$ background and foreground patches contribute equally to one-step prediction MSE, irrelevant background noise dilutes contact-failure surprise.
   \item \textbf{H2 static hue vs.\ moving patches:} Frozen DINOv2 is invariant to Class~A hue shifts ($16.0\% \to 18.0\% \to 16.0\%$ SR, $0.000$ benign FPR, $0.794\text{--}0.807$ AUROC), unlike LeWM's pixel encoder ($32\% \to 3\%$). Yet under Class~B moving patches, DINO-WM's planning SR stays flat ($16.0\%$) while its $s_t^{(1)}$ benign-OOD FPR explodes to \textbf{$0.875$ (moderate) and $1.000$ (severe)}---worse than LeWM---confirming that spatial distractor false alarms are structural to patch/pixel prediction errors without goal-cost gating.
 \end{enumerate}
 
 \section{Diagnostic Analysis}
-\paragraph{Why Early Replanning Fails Under Terminal-Only Cost.} Inspecting \texttt{CEMSolver} and \texttt{LeWM.criterion} reveals why $K=5$ outperforms $K=1\text{--}4$ and adaptive triggers even after Class~C shocks: LeWM optimizes only terminal distance $d_{\mathrm{lat}}(\hat{z}_{t_0+5}^{(t_0)}, z_g)^2$ ($25$ steps ahead). Replanning at $t=10$ or $t=15$ shifts the target arrival instant from $t=25$ to $t=35$ or $t=40$ inside a $50$-step budget, repeatedly deferring block arrival (validated on seeds \texttt{200--207}, where both \texttt{warm\_start=True} and \texttt{warm\_start=False} at $K=1$ scored $0/8$). Dense replanning in JEPAs therefore requires dense subgoal or running-cost objectives rather than terminal-only matching~\cite{terver2025drives}.
+\paragraph{Why Early Replanning Fails Under Terminal-Only Cost.} Inspecting \texttt{CEMSolver} and \texttt{LeWM.criterion} reveals why $K=5$ outperforms $K=1\text{--}4$ and adaptive triggers even after Class~C shocks: LeWM optimizes only terminal distance $d_{\mathrm{lat}}(\hat{z}_{t_0+5}^{(t_0)}, z_g)^2$ ($25$ environment steps ahead). Replanning at $\tau=10$ or $\tau=15$ shifts the target arrival instant from $\tau=25$ to $\tau=35$ or $\tau=40$ inside a $50$-step budget, repeatedly deferring block arrival (validated on seeds \texttt{200--207}, where both \texttt{warm\_start=True} and \texttt{warm\_start=False} at $K=1$ scored $0/8$). Dense replanning in JEPAs therefore requires dense subgoal or running-cost objectives rather than terminal-only matching~\cite{terver2025drives}.
 
 \paragraph{Latent Geometry Under Static vs.\ Transient Distractors.} In LeWM, Class~A hue shifts preserve SIGReg's shell norm ($\|z_t\|_2 \approx 13.1\text{--}13.4$, $r_t: 1.12 \to 0.85$) yet corrupt downstream goal alignment ($32\% \to 3\%$ SR). Class~B moving patches leave planning intact ($28\%$ SR) yet knock latents off the SIGReg shell during the active window ($r_t: 1.07 \to 2.86$, $s_t^{(1)}: 3.0 \to 10.7$). Thus SIGReg shell drift $r_t$ diagnoses transient out-of-distribution visual shocks rather than task failure ($0.566$ clean H1 AUROC).
 
 \section{Limitations and Conclusion}
-Our study is bounded by simulation scope (2D \texttt{PushT-v1} and \texttt{ReacherDMControl-v0} using online reachable goal rollouts rather than multi-GB offline HDF5 replays), macro-step granularity ($B=5$), \texttt{dinowm\_noprop}'s small clean calibration sample ($N_{\mathrm{cal}}^+=8$ at $16\%$ SR due to $136$\,s/CEM latency), and zero-retraining inference constraints.
+Our study is bounded by simulation scope (2D \texttt{PushT-v1} and \texttt{ReacherDMControl-v0} using online reachable goal rollouts rather than multi-GB offline HDF5 replays), macro-step granularity ($B=5$), \texttt{dinowm\_noprop}'s small clean calibration sample ($N_{\mathrm{cal}}^+=8$ at $16\%$ SR due to $136$\,s/CEM latency, giving finite-sample $\alpha_{\mathrm{eff}}\approx 0.111$), and zero-retraining inference constraints.
 
-\paragraph{Takeaways for JEPA-Based MPC.} (1) Online latent surprise is an effective, zero-failure-data failure detector on contact-rich tasks ($0.865\text{--}0.894$ AUROC), especially with time-varying split-conformal bands; (2) transient visual distractors silently break scalar surprise ($0.857\text{--}1.000$ benign-OOD FPR) unless paired with planner goal cost via FIPER AND-gating ($0.071$ FPR); and (3) terminal-only JEPA planners cannot benefit from mid-horizon adaptive replanning until multi-step running costs replace single-terminal goals.
+\paragraph{Takeaways for JEPA-Based MPC.} (1) Online latent surprise is an effective, zero-failure-data failure detector on contact-rich tasks ($0.865\text{--}0.894$ AUROC), with trajectory-level split-conformal bands maintaining strict FPR control ($\le 0.031$); (2) transient visual distractors silently break scalar surprise ($0.857\text{--}1.000$ benign-OOD FPR) unless paired with planner goal cost via FIPER AND-gating ($0.071$ FPR, $+12.5$\,pp recall over standalone goal cost); and (3) terminal-only JEPA planners cannot benefit from mid-horizon adaptive replanning until multi-step running costs replace single-terminal goals.
 
 \bibliographystyle{plainnat}
 \bibliography{refs}

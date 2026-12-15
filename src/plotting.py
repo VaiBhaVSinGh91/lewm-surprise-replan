@@ -1,4 +1,4 @@
-"""CPU-only Table 1 formatting and Figure 1 plotting for Phase 2 H1 analysis."""
+"""CPU-only Table 1 formatting and publication-grade Figure 1-6 plotting."""
 
 from __future__ import annotations
 
@@ -25,6 +25,32 @@ from src.calibration import (
     fit_plan_age_medians,
     select_clean_successes,
 )
+
+
+def _smart_sr_ylim(
+    values: list[float] | np.ndarray,
+    *,
+    min_top: float = 20.0,
+    pad_frac: float = 1.30,
+    pad_abs: float = 4.0,
+) -> tuple[float, float]:
+    """Compute a clean percentage y-axis upper bound without crushing low-SR plots."""
+    arr = np.asarray(values, dtype=np.float64)
+    finite = arr[np.isfinite(arr)]
+    if len(finite) == 0:
+        return (0.0, 105.0)
+    vmax = float(np.max(finite))
+    top = min(105.0, max(float(min_top), vmax * pad_frac + pad_abs))
+    return (0.0, top)
+
+
+def _style_ax(ax: plt.Axes, *, grid_axis: str = "both") -> None:
+    """Apply clean publication styling to a Matplotlib axis."""
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.tick_params(labelsize=8.5)
+    if grid_axis:
+        ax.grid(axis=grid_axis, alpha=0.25, linewidth=0.7)
 
 
 def build_table1_rows(
@@ -122,7 +148,7 @@ def plot_figure1_h1(
     if "_ep_uid" not in test_work.columns:
         test_work["_ep_uid"] = _episode_uid_series(test_work)
 
-    fig, axes = plt.subplots(2, 2, figsize=(13, 9.5), dpi=160)
+    fig, axes = plt.subplots(2, 2, figsize=(10.5, 6.8), dpi=220)
     ax_roc, ax_pr, ax_tp, ax_fn = axes.ravel()
 
     # Panel A & B: ROC & PR curves across signals
@@ -138,34 +164,37 @@ def plot_figure1_h1(
             has_two_classes = True
             fpr, tpr, _ = roc_curve(y[valid], s[valid])
             auroc = roc_auc_score(y[valid], s[valid])
-            ax_roc.plot(fpr, tpr, lw=1.8, label=f"{sig} (AUROC={auroc:.3f})")
+            ax_roc.plot(fpr, tpr, lw=2.0, label=f"{sig} ({auroc:.3f})")
 
             prec, rec, _ = precision_recall_curve(y[valid], s[valid])
             auprc = average_precision_score(y[valid], s[valid])
-            ax_pr.plot(rec, prec, lw=1.8, label=f"{sig} (AUPRC={auprc:.3f})")
+            ax_pr.plot(rec, prec, lw=2.0, label=f"{sig} ({auprc:.3f})")
 
     ax_roc.plot([0, 1], [0, 1], "k--", lw=1.0, alpha=0.5)
-    ax_roc.set_title(f"{title_prefix}: Episode ROC")
-    ax_roc.set_xlabel("False Positive Rate")
-    ax_roc.set_ylabel("True Positive Rate")
+    ax_roc.set_title(f"{title_prefix}: Episode ROC", fontsize=10.5, fontweight="bold")
+    ax_roc.set_xlabel("False Positive Rate", fontsize=9.5)
+    ax_roc.set_ylabel("True Positive Rate", fontsize=9.5)
+    _style_ax(ax_roc)
     if has_two_classes:
-        ax_roc.legend(fontsize=8, loc="lower right")
+        ax_roc.legend(fontsize=8.2, loc="lower right", frameon=True, framealpha=0.9)
     else:
-        ax_roc.text(0.5, 0.5, "Single-class split", ha="center", va="center")
+        ax_roc.text(0.5, 0.5, "Single-class split", ha="center", va="center", fontsize=9.5)
 
-    ax_pr.set_title(f"{title_prefix}: Episode Precision-Recall")
-    ax_pr.set_xlabel("Recall (Failure TPR)")
-    ax_pr.set_ylabel("Precision")
+    ax_pr.set_title(f"{title_prefix}: Precision-Recall", fontsize=10.5, fontweight="bold")
+    ax_pr.set_xlabel("Recall (Failure TPR)", fontsize=9.5)
+    ax_pr.set_ylabel("Precision", fontsize=9.5)
+    _style_ax(ax_pr)
     if has_two_classes:
-        ax_pr.legend(fontsize=8, loc="lower left")
+        ax_pr.legend(fontsize=8.2, loc="lower left", frameon=True, framealpha=0.9)
     else:
-        ax_pr.text(0.5, 0.5, "Single-class split", ha="center", va="center")
+        ax_pr.text(0.5, 0.5, "Single-class split", ha="center", va="center", fontsize=9.5)
 
     # Helper to plot an episode timeline
     def _plot_ep(ax, ep_info: dict[str, Any] | None, subtitle: str, eta: float | None):
+        _style_ax(ax)
         if not ep_info:
-            ax.set_title(subtitle)
-            ax.text(0.5, 0.5, "No qualifying episode", ha="center", va="center")
+            ax.set_title(subtitle, fontsize=10.5, fontweight="bold")
+            ax.text(0.5, 0.5, "No qualifying episode", ha="center", va="center", fontsize=9.5)
             return
         uid = ep_info["_ep_uid"]
         ep_rows = test_work[test_work["_ep_uid"] == uid].sort_values("step_idx")
@@ -178,8 +207,8 @@ def plot_figure1_h1(
                 steps[s1_mask],
                 ep_rows.loc[s1_mask, "s_1step"],
                 "o-",
-                lw=1.6,
-                ms=4,
+                lw=1.8,
+                ms=4.5,
                 label="s_1step",
                 color="#1f77b4",
             )
@@ -188,44 +217,45 @@ def plot_figure1_h1(
                 steps[sp_mask],
                 ep_rows.loc[sp_mask, "s_plan_norm"],
                 "s--",
-                lw=1.5,
-                ms=4,
+                lw=1.7,
+                ms=4.5,
                 label="s_plan_norm",
                 color="#d62728",
             )
         if eta is not None and np.isfinite(eta):
-            ax.axhline(eta, color="#d62728", ls=":", lw=1.2, label=f"eta={eta:.2f}")
+            ax.axhline(eta, color="#d62728", ls=":", lw=1.4, label=f"eta={eta:.2f}")
         t_alarm = ep_info.get("t_alarm")
         if t_alarm is not None and np.isfinite(t_alarm):
-            ax.axvline(float(t_alarm), color="#ff7f0e", ls="-.", lw=1.2, label=f"alarm@{int(t_alarm)}")
+            ax.axvline(float(t_alarm), color="#ff7f0e", ls="-.", lw=1.4, label=f"alarm@{int(t_alarm)}")
 
         if "goal_cost" in ep_rows.columns and np.isfinite(ep_rows["goal_cost"]).any():
             gc_mask = np.isfinite(ep_rows["goal_cost"])
             ax2 = ax.twinx()
+            ax2.spines["top"].set_visible(False)
             ax2.plot(
                 steps[gc_mask],
                 ep_rows.loc[gc_mask, "goal_cost"],
                 "^-",
-                lw=1.3,
-                ms=4,
+                lw=1.5,
+                ms=5.0,
                 color="#2ca02c",
-                alpha=0.8,
+                alpha=0.85,
                 label="goal_cost",
             )
-            ax2.set_ylabel("goal_cost", color="#2ca02c", fontsize=8)
-            ax2.tick_params(axis="y", labelcolor="#2ca02c", labelsize=8)
+            ax2.set_ylabel("goal_cost", color="#2ca02c", fontsize=9.0)
+            ax2.tick_params(axis="y", labelcolor="#2ca02c", labelsize=8.5)
 
-        ax.set_title(f"{subtitle} (seed={ep_info.get('seed')})", fontsize=10)
-        ax.set_xlabel("Env Step")
-        ax.set_ylabel("Surprise")
-        ax.legend(fontsize=7.5, loc="upper left")
+        ax.set_title(f"{subtitle} (seed={ep_info.get('seed')})", fontsize=10.0, fontweight="bold")
+        ax.set_xlabel("Env Step", fontsize=9.5)
+        ax.set_ylabel("Surprise", fontsize=9.5)
+        ax.legend(fontsize=8.0, loc="upper left", frameon=True, framealpha=0.9)
 
     tp_ep = (audit_res.get("tp_failures") or [None])[0]
     fn_ep = (audit_res.get("fn_failures_myopia") or [None])[0]
     _plot_ep(ax_tp, tp_ep, "Dynamics-Slip Failure (Top TP)", audit_res.get("eta"))
     _plot_ep(ax_fn, fn_ep, "Horizon-Myopia Failure (Top FN)", audit_res.get("eta"))
 
-    fig.tight_layout()
+    fig.tight_layout(pad=1.2)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -273,22 +303,23 @@ def plot_figure2_h2(
     x = np.arange(len(labels))
     srs = [float(c[1].get("plan_sr_pct", np.nan)) for c in cond_items]
 
-    fig, (ax_sr, ax_auc, ax_fpr) = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=160)
+    fig, (ax_sr, ax_auc, ax_fpr) = plt.subplots(1, 3, figsize=(11.8, 3.8), dpi=220)
 
     # Panel 1: Plan SR (%)
     colors = [
         "#4c72b0" if lb == "clean" else ("#dd8452" if "class_a" in lb else "#55a868")
         for lb in labels
     ]
-    ax_sr.bar(x, srs, color=colors, alpha=0.88, edgecolor="black", linewidth=0.6)
+    ax_sr.bar(x, srs, color=colors, alpha=0.9, edgecolor="black", linewidth=0.6)
     if srs and np.isfinite(srs[0]) and labels[0] == "clean":
-        ax_sr.axhline(srs[0], color="#4c72b0", ls="--", lw=1.2, label=f"clean={srs[0]:.1f}%")
-        ax_sr.legend(fontsize=8)
-    ax_sr.set_title(f"{title_prefix}: Plan SR (%)")
+        ax_sr.axhline(srs[0], color="#4c72b0", ls="--", lw=1.3, label=f"clean={srs[0]:.1f}%")
+        ax_sr.legend(fontsize=8.2, frameon=True, framealpha=0.9)
+    ax_sr.set_title("Plan Success Rate (%)", fontsize=10.5, fontweight="bold")
     ax_sr.set_xticks(x)
-    ax_sr.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
-    ax_sr.set_ylabel("Success Rate (%)")
-    ax_sr.set_ylim(0, 105)
+    ax_sr.set_xticklabels(labels, rotation=28, ha="right", fontsize=8.2)
+    ax_sr.set_ylabel("Success Rate (%)", fontsize=9.2)
+    ax_sr.set_ylim(*_smart_sr_ylim(srs, min_top=45.0, pad_frac=1.22, pad_abs=4.0))
+    _style_ax(ax_sr, grid_axis="y")
 
     # Panel 2 & 3: AUROC & Benign-OOD FPR across signals
     for sig in signals:
@@ -298,26 +329,28 @@ def plot_figure2_h2(
             g = cres.get("signals", {}).get(sig, {}).get("global_cp", {}).get(akey, {})
             aurocs.append(float(g.get("auroc", np.nan)))
             benign_fprs.append(float(g.get("benign_ood_fpr", np.nan)))
-        ax_auc.plot(x, aurocs, "o-", lw=1.6, ms=5, label=sig)
-        ax_fpr.plot(x, benign_fprs, "s-", lw=1.6, ms=5, label=sig)
+        ax_auc.plot(x, aurocs, "o-", lw=1.9, ms=5.5, label=sig)
+        ax_fpr.plot(x, benign_fprs, "s-", lw=1.9, ms=5.5, label=sig)
 
     ax_auc.axhline(0.5, color="k", ls=":", lw=1.0, alpha=0.5)
-    ax_auc.set_title(f"{title_prefix}: Failure AUROC")
+    ax_auc.set_title("Failure AUROC", fontsize=10.5, fontweight="bold")
     ax_auc.set_xticks(x)
-    ax_auc.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
-    ax_auc.set_ylabel("AUROC")
-    ax_auc.set_ylim(0, 1.05)
-    ax_auc.legend(fontsize=8, loc="lower left")
+    ax_auc.set_xticklabels(labels, rotation=28, ha="right", fontsize=8.2)
+    ax_auc.set_ylabel("AUROC", fontsize=9.2)
+    ax_auc.set_ylim(0.35, 1.04)
+    _style_ax(ax_auc)
+    ax_auc.legend(fontsize=8.0, loc="lower left", frameon=True, framealpha=0.9)
 
-    ax_fpr.axhline(alpha, color="#d62728", ls="--", lw=1.2, label=f"target alpha={alpha:.2f}")
-    ax_fpr.set_title(f"{title_prefix}: Benign-OOD FPR (Frozen eta)")
+    ax_fpr.axhline(alpha, color="#d62728", ls="--", lw=1.3, label=f"target alpha={alpha:.2f}")
+    ax_fpr.set_title("Benign-OOD FPR (Frozen eta)", fontsize=10.5, fontweight="bold")
     ax_fpr.set_xticks(x)
-    ax_fpr.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
-    ax_fpr.set_ylabel("Benign-OOD FPR")
-    ax_fpr.set_ylim(-0.02, 1.05)
-    ax_fpr.legend(fontsize=8, loc="upper left")
+    ax_fpr.set_xticklabels(labels, rotation=28, ha="right", fontsize=8.2)
+    ax_fpr.set_ylabel("Benign-OOD FPR", fontsize=9.2)
+    ax_fpr.set_ylim(-0.03, 1.05)
+    _style_ax(ax_fpr)
+    ax_fpr.legend(fontsize=8.0, loc="upper left", frameon=True, framealpha=0.9)
 
-    fig.tight_layout()
+    fig.tight_layout(pad=1.0)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -345,7 +378,7 @@ def plot_figure3_h2(
     labels = [e[0] for e in entries]
     x = np.arange(len(labels))
 
-    fig, (ax_geom, ax_scatter, ax_tl) = plt.subplots(1, 3, figsize=(16.0, 4.8), dpi=160)
+    fig, (ax_geom, ax_scatter, ax_tl) = plt.subplots(1, 3, figsize=(11.8, 3.8), dpi=220)
 
     # Panel 1: Normalized geometry shifts relative to clean (or raw means)
     s1_means = [float(e[1]["latent_geometry"].get("mean_s_1step", np.nan)) for e in entries]
@@ -356,16 +389,17 @@ def plot_figure3_h2(
     sc_base = sc_means[0] if (sc_means and np.isfinite(sc_means[0]) and sc_means[0] > 0) else 1.0
     rt_base = rt_means[0] if (rt_means and np.isfinite(rt_means[0]) and rt_means[0] > 0) else 1.0
 
-    w = 0.25
+    w = 0.26
     ax_geom.bar(x - w, np.array(s1_means) / s1_base, width=w, label="s_1step / clean")
     ax_geom.bar(x, np.array(sc_means) / sc_base, width=w, label="s_cos / clean")
     ax_geom.bar(x + w, np.array(rt_means) / rt_base, width=w, label="r_t / clean")
     ax_geom.axhline(1.0, color="k", ls=":", lw=1.0)
-    ax_geom.set_title(f"{title_prefix}: Relative Geometry Shift")
+    ax_geom.set_title("Relative Geometry Shift", fontsize=10.5, fontweight="bold")
     ax_geom.set_xticks(x)
-    ax_geom.set_xticklabels(labels, rotation=28, ha="right", fontsize=8)
-    ax_geom.set_ylabel("Ratio vs Clean Mean")
-    ax_geom.legend(fontsize=8)
+    ax_geom.set_xticklabels(labels, rotation=28, ha="right", fontsize=8.2)
+    ax_geom.set_ylabel("Ratio vs Clean Mean", fontsize=9.2)
+    _style_ax(ax_geom, grid_axis="y")
+    ax_geom.legend(fontsize=8.0, frameon=True, framealpha=0.9)
 
     # Panel 2: Step-level s_1step vs SIGReg r_t scatter for Clean vs Class A vs Class B
     pick_frames: list[tuple[str, pd.DataFrame, str]] = []
@@ -384,21 +418,23 @@ def plot_figure3_h2(
             ax_scatter.scatter(
                 sub["r_t"],
                 sub["s_1step"],
-                s=14,
+                s=18,
                 alpha=0.45,
                 color=col,
                 label=pname,
             )
-    ax_scatter.set_title(f"{title_prefix}: s_1step vs SIGReg r_t")
-    ax_scatter.set_xlabel("SIGReg Shell Drift r_t")
-    ax_scatter.set_ylabel("1-Step Surprise s_1step")
+    ax_scatter.set_title("s_1step vs SIGReg r_t", fontsize=10.5, fontweight="bold")
+    ax_scatter.set_xlabel("SIGReg Shell Drift r_t", fontsize=9.2)
+    ax_scatter.set_ylabel("1-Step Surprise s_1step", fontsize=9.2)
+    _style_ax(ax_scatter)
     if pick_frames:
-        ax_scatter.legend(fontsize=8)
+        ax_scatter.legend(fontsize=8.0, frameon=True, framealpha=0.9)
 
     # Panel 3: Class B active-window timeline (10 <= step_idx < 25)
     class_b_candidates = [
         (cname, cdf) for cname, cdf in condition_dfs.items() if "class_b" in cname
     ]
+    _style_ax(ax_tl)
     if class_b_candidates:
         cb_name, cb_df = class_b_candidates[min(1, len(class_b_candidates) - 1)]
         if clean_test_df is not None and not clean_test_df.empty:
@@ -408,13 +444,13 @@ def plot_figure3_h2(
                 .mean()
             )
             if not cl_grp.empty:
-                ax_tl.plot(cl_grp.index, cl_grp.values, "o--", color="#4c72b0", label="clean s_1step")
+                ax_tl.plot(cl_grp.index, cl_grp.values, "o--", lw=1.7, ms=4.5, color="#4c72b0", label="clean s_1step")
         cb_s1 = cb_df[np.isfinite(cb_df["s_1step"])].groupby("step_idx")["s_1step"].mean()
         cb_rt = cb_df[np.isfinite(cb_df["r_t"])].groupby("step_idx")["r_t"].mean()
         if not cb_s1.empty:
-            ax_tl.plot(cb_s1.index, cb_s1.values, "s-", color="#55a868", label=f"{cb_name} s_1step")
+            ax_tl.plot(cb_s1.index, cb_s1.values, "s-", lw=1.8, ms=4.5, color="#55a868", label=f"{cb_name} s_1step")
         if not cb_rt.empty:
-            ax_tl.plot(cb_rt.index, cb_rt.values, "^:", color="#c44e52", label=f"{cb_name} r_t")
+            ax_tl.plot(cb_rt.index, cb_rt.values, "^:", lw=1.6, ms=4.5, color="#c44e52", label=f"{cb_name} r_t")
         if "perturbation_active" in cb_df.columns:
             act_steps = cb_df.loc[cb_df["perturbation_active"].astype(bool), "step_idx"]
             if not act_steps.empty:
@@ -423,17 +459,17 @@ def plot_figure3_h2(
                     float(act_steps.max()),
                     color="#55a868",
                     alpha=0.14,
-                    label="perturbation_active",
+                    label="patch active",
                 )
-        ax_tl.set_title(f"{title_prefix}: Class B Active Window")
-        ax_tl.set_xlabel("Env Step")
-        ax_tl.set_ylabel("Mean Signal Value")
-        ax_tl.legend(fontsize=7.5)
+        ax_tl.set_title("Class B Active Window", fontsize=10.5, fontweight="bold")
+        ax_tl.set_xlabel("Env Step", fontsize=9.2)
+        ax_tl.set_ylabel("Mean Signal Value", fontsize=9.2)
+        ax_tl.legend(fontsize=7.8, frameon=True, framealpha=0.9)
     else:
-        ax_tl.set_title(f"{title_prefix}: Class B Active Window")
-        ax_tl.text(0.5, 0.5, "No Class B condition", ha="center", va="center")
+        ax_tl.set_title("Class B Active Window", fontsize=10.5, fontweight="bold")
+        ax_tl.text(0.5, 0.5, "No Class B condition", ha="center", va="center", fontsize=9.5)
 
-    fig.tight_layout()
+    fig.tight_layout(pad=1.0)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -489,19 +525,30 @@ def plot_figure4_h3(
     *,
     title_prefix: str = "H3 Compute-Matched Adaptive Replanning (Push-T)",
 ) -> Path:
-    """Render Figure 4: 3-panel Pareto curves (Regimes 1/2/3) + trigger-firing timeline."""
+    """Render Figure 4: Pareto curves (1x3 for 2 regimes, 2x2 for 3 regimes) + trigger timeline."""
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(2, 2, figsize=(13.5, 9.5), dpi=160)
-    regime_axes = [axes[0, 0], axes[0, 1], axes[1, 0]]
-    ax_tl = axes[1, 1]
-
     regimes = h3_summary.get("regimes", {})
     regime_order = list(regimes.keys())[:3]
+
+    # Use a compact 1x(N+1) strip for 1-2 regimes so there is never an empty quadrant.
+    if len(regime_order) <= 2:
+        ncols = max(2, len(regime_order) + 1)
+        fig, axes = plt.subplots(1, ncols, figsize=(4.0 * ncols, 3.8), dpi=220)
+        axes_list = list(np.atleast_1d(axes).ravel())
+        regime_axes = axes_list[: len(regime_order)]
+        ax_tl = axes_list[-1]
+        unused_axes = axes_list[len(regime_order) : -1]
+    else:
+        fig, axes = plt.subplots(2, 2, figsize=(10.5, 7.0), dpi=220)
+        regime_axes = [axes[0, 0], axes[0, 1], axes[1, 0]]
+        ax_tl = axes[1, 1]
+        unused_axes = []
+
     strat_styles = {
         "fixed_k": ("#4c72b0", "o-", "Fixed-K"),
-        "random": ("#8c8c8c", "s--", "Random"),
+        "random": ("#7f7f7f", "s--", "Random"),
         "planner_cost": ("#dd8452", "^:", "Planner-Cost"),
         "fixed_surprise": ("#55a868", "D-.", "Fixed-Surprise"),
         "adarep": ("#c44e52", "*-", "AdaReP"),
@@ -511,8 +558,10 @@ def plot_figure4_h3(
         reg_res = regimes[reg_key]
         pts = reg_res.get("points", [])
         by_strat: dict[str, list[dict[str, Any]]] = {}
+        all_ys: list[float] = []
         for p in pts:
             by_strat.setdefault(p["strategy"], []).append(p)
+            all_ys.append(float(p["success_rate_pct"]))
 
         for strat, spts in by_strat.items():
             spts_sorted = sorted(spts, key=lambda x: x["mean_cem_calls"])
@@ -522,20 +571,22 @@ def plot_figure4_h3(
                 strat, ("#333333", "o-", strat)
             )
             auc = reg_res.get("strategies", {}).get(strat, {}).get("aucsc", float("nan"))
-            lbl = f"{nice_name} (AUCSC={auc:.1f})" if np.isfinite(auc) else nice_name
-            ax.plot(xs, ys, fmt, color=col, lw=1.8, ms=6, label=lbl)
+            lbl = f"{nice_name} ({auc:.1f})" if np.isfinite(auc) else nice_name
+            ms = 8.0 if strat == "adarep" else 6.5
+            ax.plot(xs, ys, fmt, color=col, lw=2.0, ms=ms, label=lbl)
 
-        ax.set_title(f"{reg_key.replace('_', ' ').title()}: SR vs Mean N_CEM")
-        ax.set_xlabel("Mean CEM Calls / Episode")
-        ax.set_ylabel("Success Rate (%)")
-        ax.set_ylim(-2, 102)
-        ax.grid(alpha=0.25)
-        ax.legend(fontsize=7.5, loc="best")
+        ax.set_title(f"{reg_key.replace('_', ' ').title()}: SR vs Mean N_CEM", fontsize=10.2, fontweight="bold")
+        ax.set_xlabel("Mean CEM Calls / Episode", fontsize=9.2)
+        ax.set_ylabel("Success Rate (%)", fontsize=9.2)
+        ax.set_ylim(*_smart_sr_ylim(all_ys, min_top=18.0, pad_frac=1.40, pad_abs=3.0))
+        _style_ax(ax)
+        ax.legend(fontsize=7.8, loc="upper right", frameon=True, framealpha=0.9)
 
-    for ax in regime_axes[len(regime_order) :]:
+    for ax in unused_axes:
         ax.axis("off")
 
-    # Panel 4: Annotated trigger-firing probability / s_1step timeline in Class C vs Class D
+    # Trigger-firing probability timeline
+    _style_ax(ax_tl)
     if timeline_dfs:
         for idx, (label, df) in enumerate(timeline_dfs.items()):
             if df.empty:
@@ -549,37 +600,34 @@ def plot_figure4_h3(
                 .reset_index()
             )
             col = "#c44e52" if idx == 0 else "#55a868"
+            short_lbl = label.replace("class_c:", "C:").replace("class_d:", "D:")
             ax_tl.plot(
                 grp["step_idx"],
                 grp["replan_rate"],
                 "o-" if idx == 0 else "s--",
                 color=col,
-                lw=1.6,
-                ms=3.5,
-                label=f"{label} replan rate",
+                lw=1.7,
+                ms=3.8,
+                label=short_lbl,
             )
             if "perturbation_active" in df.columns:
                 act_steps = df.loc[df["perturbation_active"].astype(bool), "step_idx"]
                 if not act_steps.empty and idx == 0:
-                    ax_tl.axvspan(
-                        float(act_steps.min()),
-                        float(act_steps.max()),
-                        color="#dd8452",
-                        alpha=0.14,
-                        label="perturbation_active",
-                    )
-        ax_tl.set_title("Trigger Firing Rate Around Physical Shock / Distractor")
-        ax_tl.set_xlabel("Env Step")
-        ax_tl.set_ylabel("Fraction Replanning")
-        ax_tl.set_ylim(-0.05, 1.05)
-        ax_tl.grid(alpha=0.25)
-        ax_tl.legend(fontsize=7.5)
+                    lo, hi = float(act_steps.min()), float(act_steps.max())
+                    if lo == hi:
+                        ax_tl.axvline(lo, color="#dd8452", ls=":", lw=1.4, label="shock @ t=10")
+                    else:
+                        ax_tl.axvspan(lo, hi, color="#dd8452", alpha=0.14, label="perturbation")
+        ax_tl.set_title("Trigger Firing Rate", fontsize=10.2, fontweight="bold")
+        ax_tl.set_xlabel("Env Step", fontsize=9.2)
+        ax_tl.set_ylabel("Fraction Replanning", fontsize=9.2)
+        ax_tl.set_ylim(-0.04, 1.08)
+        ax_tl.legend(fontsize=7.8, loc="upper right", frameon=True, framealpha=0.9)
     else:
-        ax_tl.set_title("Trigger Firing Timeline")
-        ax_tl.text(0.5, 0.5, "No timeline data", ha="center", va="center")
+        ax_tl.set_title("Trigger Firing Timeline", fontsize=10.2, fontweight="bold")
+        ax_tl.text(0.5, 0.5, "No timeline data", ha="center", va="center", fontsize=9.5)
 
-    fig.suptitle(title_prefix, fontsize=12.5, y=1.01)
-    fig.tight_layout()
+    fig.tight_layout(pad=1.0)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -622,6 +670,20 @@ def format_phase5_live_fixes_markdown(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _short_live_label(regime: str, label: str) -> str:
+    reg_tag = "C" if "class_c" in regime else ("D" if "class_d" in regime else regime[:3])
+    short = (
+        label.replace("gated_median_progress", "gated_med")
+        .replace("gated_reeval", "gated_reev")
+        .replace("fixed_surprise_", "FS_")
+        .replace("planner_cost_", "PC_")
+        .replace("random_matched_", "Rnd_")
+        .replace("fixed_k_", "K=")
+        .replace("adarep_", "Ada_")
+    )
+    return f"{reg_tag}:{short}"
+
+
 def plot_figure5_fixes(
     h2_fixes_res: dict[str, Any],
     live_fixes_res: dict[str, Any] | None,
@@ -638,7 +700,9 @@ def plot_figure5_fixes(
     has_live = len(live_rows) > 0
 
     ncols = 3 if has_live else 2
-    fig, axes = plt.subplots(1, ncols, figsize=(6.2 * ncols, 5.2), dpi=160)
+    fig, axes = plt.subplots(
+        1, ncols, figsize=(12.2 if ncols == 3 else 8.8, 4.1), dpi=220
+    )
     if ncols == 2:
         ax_fpr, ax_auc = axes
         ax_live = None
@@ -649,6 +713,7 @@ def plot_figure5_fixes(
         "s_1step",
         "s_plan_norm",
         "s_cos",
+        "goal_cost",
         "s_med_sub_w3",
         "s_med_sub_w5",
         "and_s1_elite_std",
@@ -671,16 +736,26 @@ def plot_figure5_fixes(
             vals = []
             for f in present_fixes:
                 sub = df_rows[(df_rows["condition"] == cond) & (df_rows["fix"] == f)]
-                vals.append(float(sub["benign_ood_fpr"].iloc[0]) if not sub.empty and np.isfinite(sub["benign_ood_fpr"].iloc[0]) else 0.0)
-            ax_fpr.bar(x + (i - (len(b_conds[:4]) - 1) / 2) * width, vals, width=width, color=colors[i % len(colors)], label=cond)
-        ax_fpr.axhline(0.05, color="#333333", ls="--", lw=1.0, label="alpha=0.05")
+                vals.append(
+                    float(sub["benign_ood_fpr"].iloc[0])
+                    if not sub.empty and np.isfinite(sub["benign_ood_fpr"].iloc[0])
+                    else 0.0
+                )
+            ax_fpr.bar(
+                x + (i - (len(b_conds[:4]) - 1) / 2) * width,
+                vals,
+                width=width,
+                color=colors[i % len(colors)],
+                label=cond,
+            )
+        ax_fpr.axhline(0.05, color="#333333", ls="--", lw=1.1, label="alpha=0.05")
         ax_fpr.set_xticks(x)
-        ax_fpr.set_xticklabels(present_fixes, rotation=32, ha="right", fontsize=8)
+        ax_fpr.set_xticklabels(present_fixes, rotation=35, ha="right", fontsize=7.8)
         ax_fpr.set_ylim(0, 1.05)
-        ax_fpr.set_ylabel("Benign-OOD FPR")
-        ax_fpr.set_title("Benign-OOD False-Alarm Suppression (Class B)")
-        ax_fpr.grid(axis="y", alpha=0.25)
-        ax_fpr.legend(fontsize=7.5)
+        ax_fpr.set_ylabel("Benign-OOD FPR", fontsize=9.2)
+        ax_fpr.set_title("Benign-OOD FPR (Class B)", fontsize=10.2, fontweight="bold")
+        _style_ax(ax_fpr, grid_axis="y")
+        ax_fpr.legend(fontsize=7.6, frameon=True, framealpha=0.9)
 
         # Panel B: Mean Failure AUROC across distracted conditions
         dist_conds = [c for c in sorted(df_rows["condition"].unique()) if c != "clean"]
@@ -693,22 +768,22 @@ def plot_figure5_fixes(
             float(np.nanmean(df_rows[(df_rows["condition"].isin(b_conds)) & (df_rows["fix"] == f)]["auroc"]))
             for f in present_fixes
         ]
-        ax_auc.bar(x - 0.18, np.nan_to_num(au_a, nan=0.0), width=0.35, color="#55a868", label="Class A mean AUROC")
-        ax_auc.bar(x + 0.18, np.nan_to_num(au_b, nan=0.0), width=0.35, color="#8172b3", label="Class B mean AUROC")
+        ax_auc.bar(x - 0.19, np.nan_to_num(au_a, nan=0.0), width=0.36, color="#55a868", label="Class A mean")
+        ax_auc.bar(x + 0.19, np.nan_to_num(au_b, nan=0.0), width=0.36, color="#8172b3", label="Class B mean")
         ax_auc.axhline(0.5, color="#888888", ls=":", lw=1.0)
         ax_auc.set_xticks(x)
-        ax_auc.set_xticklabels(present_fixes, rotation=32, ha="right", fontsize=8)
-        ax_auc.set_ylim(0, 1.02)
-        ax_auc.set_ylabel("Failure AUROC")
-        ax_auc.set_title("Failure Detection AUROC Under Distractors")
-        ax_auc.grid(axis="y", alpha=0.25)
-        ax_auc.legend(fontsize=7.5)
+        ax_auc.set_xticklabels(present_fixes, rotation=35, ha="right", fontsize=7.8)
+        ax_auc.set_ylim(0.25, 1.04)
+        ax_auc.set_ylabel("Failure AUROC", fontsize=9.2)
+        ax_auc.set_title("Mean AUROC Under Distractors", fontsize=10.2, fontweight="bold")
+        _style_ax(ax_auc, grid_axis="y")
+        ax_auc.legend(fontsize=7.6, loc="lower left", frameon=True, framealpha=0.9)
 
-    # Panel C: Live Regime 3 / Class D Compute-Matched SR vs Mean N_CEM
+    # Panel C: Live Regime 2/3 Compute-Matched SR vs Mean N_CEM
     if ax_live is not None and live_rows:
         df_live = pd.DataFrame(live_rows)
         for is_p5, col, marker, lbl_grp in [
-            (False, "#8c8c8c", "o", "Phase 4 Baselines"),
+            (False, "#7f7f7f", "o", "Phase 4 Baselines"),
             (True, "#c44e52", "*", "Phase 5 Live Fixes"),
         ]:
             sub = df_live[df_live["is_phase5"] == is_p5]
@@ -719,27 +794,43 @@ def plot_figure5_fixes(
                 sub["success_rate_pct"],
                 c=col,
                 marker=marker,
-                s=110 if is_p5 else 70,
+                s=130 if is_p5 else 65,
                 label=lbl_grp,
                 zorder=4 if is_p5 else 3,
             )
-            for _, row in sub.iterrows():
-                ax_live.annotate(
-                    f"{row['regime']}:{row['label']}",
-                    (row["mean_cem_calls"], row["success_rate_pct"]),
-                    textcoords="offset points",
-                    xytext=(4, 4),
-                    fontsize=7,
-                )
-        ax_live.set_xlabel("Mean CEM Calls / Episode")
-        ax_live.set_ylabel("Success Rate (%)")
-        ax_live.set_title("Live Compute vs SR (Class C / D)")
-        ax_live.set_ylim(-2, 102)
-        ax_live.grid(alpha=0.25)
-        ax_live.legend(fontsize=7.5)
 
-    fig.suptitle(title_prefix, fontsize=12.5, y=1.02)
-    fig.tight_layout()
+        # Place short annotations with simple vertical staggering for overlapping coords
+        placed: list[tuple[float, float]] = []
+        for _, row in df_live.sort_values(["mean_cem_calls", "success_rate_pct"]).iterrows():
+            px = float(row["mean_cem_calls"])
+            py = float(row["success_rate_pct"])
+            if not (np.isfinite(px) and np.isfinite(py)):
+                continue
+            dy = 5
+            for ox, oy in placed:
+                if abs(px - ox) < 0.25 and abs(py - oy) < 1.2:
+                    dy = -11 if dy > 0 else 11
+            placed.append((px, py))
+            ax_live.annotate(
+                _short_live_label(str(row["regime"]), str(row["label"])),
+                (px, py),
+                textcoords="offset points",
+                xytext=(4, dy),
+                fontsize=7.2,
+                fontweight="bold" if bool(row["is_phase5"]) else "normal",
+                color="#8c1d18" if bool(row["is_phase5"]) else "#333333",
+            )
+
+        ax_live.set_xlabel("Mean CEM Calls / Episode", fontsize=9.2)
+        ax_live.set_ylabel("Success Rate (%)", fontsize=9.2)
+        ax_live.set_title("Live Compute vs SR (Class C/D)", fontsize=10.2, fontweight="bold")
+        ax_live.set_ylim(
+            *_smart_sr_ylim(df_live["success_rate_pct"].to_numpy(), min_top=15.0, pad_frac=1.32, pad_abs=1.5)
+        )
+        _style_ax(ax_live)
+        ax_live.legend(fontsize=7.8, loc="upper right", frameon=True, framealpha=0.9)
+
+    fig.tight_layout(pad=1.0)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -793,7 +884,7 @@ def plot_figure6_lewm_vs_dinowm(
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(1, 3, figsize=(17.5, 5.2), dpi=160)
+    fig, axes = plt.subplots(1, 3, figsize=(12.2, 4.0), dpi=220)
     ax_h1, ax_sr, ax_h2 = axes
 
     h1_rows = compare_summary.get("h1_rows", [])
@@ -803,22 +894,22 @@ def plot_figure6_lewm_vs_dinowm(
     # Panel 1: H1 Global AUROC
     h1_focus = ["s_1step", "s_plan_norm", "s_cos", "r_t", "elite_std", "goal_cost"]
     h1_present = [r for r in h1_rows if r["signal"] in h1_focus] or h1_rows[:6]
+    _style_ax(ax_h1, grid_axis="y")
     if h1_present:
         xs = np.arange(len(h1_present))
         l_vals = [float(r["lewm_global_auroc"]) if np.isfinite(r["lewm_global_auroc"]) else 0.0 for r in h1_present]
         d_vals = [float(r["dinowm_global_auroc"]) if np.isfinite(r["dinowm_global_auroc"]) else 0.0 for r in h1_present]
-        ax_h1.bar(xs - 0.18, l_vals, width=0.35, color="#4c72b0", label="LeWM")
-        ax_h1.bar(xs + 0.18, d_vals, width=0.35, color="#dd8452", label="dinowm_noprop")
+        ax_h1.bar(xs - 0.19, l_vals, width=0.36, color="#4c72b0", label="LeWM")
+        ax_h1.bar(xs + 0.19, d_vals, width=0.36, color="#dd8452", label="dinowm_noprop")
         ax_h1.axhline(0.5, color="#888888", ls=":", lw=1.0)
         ax_h1.set_xticks(xs)
-        ax_h1.set_xticklabels([r["signal"] for r in h1_present], rotation=28, ha="right", fontsize=8.5)
+        ax_h1.set_xticklabels([r["signal"] for r in h1_present], rotation=30, ha="right", fontsize=8.2)
         ax_h1.set_ylim(0, 1.05)
-        ax_h1.set_ylabel("Clean Failure AUROC")
-        ax_h1.set_title("H1 Clean Failure Detection")
-        ax_h1.grid(axis="y", alpha=0.25)
-        ax_h1.legend(fontsize=8)
+        ax_h1.set_ylabel("Clean Failure AUROC", fontsize=9.2)
+        ax_h1.set_title("H1 Clean Failure Detection", fontsize=10.2, fontweight="bold")
+        ax_h1.legend(fontsize=8.0, frameon=True, framealpha=0.9)
     else:
-        ax_h1.text(0.5, 0.5, "No H1 data", ha="center", va="center")
+        ax_h1.text(0.5, 0.5, "No H1 data", ha="center", va="center", fontsize=9.5)
 
     # Panel 2: Plan SR (%) across Clean & Distracted Conditions
     df_h2 = pd.DataFrame(h2_rows) if h2_rows else pd.DataFrame()
@@ -832,23 +923,24 @@ def plot_figure6_lewm_vs_dinowm(
             conds_sr.append(
                 (str(cond), float(sub["lewm_sr_pct"].iloc[0]), float(sub["dinowm_sr_pct"].iloc[0]))
             )
+    _style_ax(ax_sr, grid_axis="y")
     if conds_sr:
         xs2 = np.arange(len(conds_sr))
         l_srs = [v[1] if np.isfinite(v[1]) else 0.0 for v in conds_sr]
         d_srs = [v[2] if np.isfinite(v[2]) else 0.0 for v in conds_sr]
-        ax_sr.bar(xs2 - 0.18, l_srs, width=0.35, color="#4c72b0", label="LeWM")
-        ax_sr.bar(xs2 + 0.18, d_srs, width=0.35, color="#dd8452", label="dinowm_noprop")
+        ax_sr.bar(xs2 - 0.19, l_srs, width=0.36, color="#4c72b0", label="LeWM")
+        ax_sr.bar(xs2 + 0.19, d_srs, width=0.36, color="#dd8452", label="dinowm_noprop")
         ax_sr.set_xticks(xs2)
-        ax_sr.set_xticklabels([v[0] for v in conds_sr], rotation=28, ha="right", fontsize=8)
-        ax_sr.set_ylim(0, 105)
-        ax_sr.set_ylabel("Plan Success Rate (%)")
-        ax_sr.set_title("Planning SR: Clean vs Distractors")
-        ax_sr.grid(axis="y", alpha=0.25)
-        ax_sr.legend(fontsize=8)
+        ax_sr.set_xticklabels([v[0] for v in conds_sr], rotation=30, ha="right", fontsize=8.2)
+        ax_sr.set_ylim(*_smart_sr_ylim(l_srs + d_srs, min_top=42.0, pad_frac=1.22, pad_abs=4.0))
+        ax_sr.set_ylabel("Plan Success Rate (%)", fontsize=9.2)
+        ax_sr.set_title("Planning SR: Clean vs Distractors", fontsize=10.2, fontweight="bold")
+        ax_sr.legend(fontsize=8.0, frameon=True, framealpha=0.9)
     else:
-        ax_sr.text(0.5, 0.5, "No H2 SR data", ha="center", va="center")
+        ax_sr.text(0.5, 0.5, "No H2 SR data", ha="center", va="center", fontsize=9.5)
 
     # Panel 3: H2 AUROC & Benign-OOD FPR for primary surprise (s_1step) across distractors
+    _style_ax(ax_h2, grid_axis="y")
     if not df_h2.empty:
         pref_sig = "s_1step" if "s_1step" in set(df_h2["signal"]) else str(df_h2["signal"].iloc[0])
         sub = df_h2[df_h2["signal"] == pref_sig]
@@ -863,21 +955,15 @@ def plot_figure6_lewm_vs_dinowm(
         ax_h2.bar(xs3 + 0.5 * w, l_fp, width=w, color="#8da0cb", hatch="//", label="LeWM Benign FPR")
         ax_h2.bar(xs3 + 1.5 * w, d_fp, width=w, color="#fc8d62", hatch="//", label="DINO-WM Benign FPR")
         ax_h2.set_xticks(xs3)
-        ax_h2.set_xticklabels(sub["condition"].tolist(), rotation=28, ha="right", fontsize=8)
-        ax_h2.set_ylim(0, 1.05)
-        ax_h2.set_ylabel("Score / Rate")
-        ax_h2.set_title(f"H2 {pref_sig}: AUROC & Benign-OOD FPR")
-        ax_h2.grid(axis="y", alpha=0.25)
-        ax_h2.legend(fontsize=7)
+        ax_h2.set_xticklabels(sub["condition"].tolist(), rotation=30, ha="right", fontsize=8.2)
+        ax_h2.set_ylim(0, 1.08)
+        ax_h2.set_ylabel("Score / Rate", fontsize=9.2)
+        ax_h2.set_title(f"H2 {pref_sig}: AUROC & Benign FPR", fontsize=10.2, fontweight="bold")
+        ax_h2.legend(fontsize=7.2, ncol=2, loc="upper left", frameon=True, framealpha=0.9)
     else:
-        ax_h2.text(0.5, 0.5, "No H2 distraction data", ha="center", va="center")
+        ax_h2.text(0.5, 0.5, "No H2 distraction data", ha="center", va="center", fontsize=9.5)
 
-    fig.suptitle(title_prefix, fontsize=12.5, y=1.02)
-    fig.tight_layout()
+    fig.tight_layout(pad=1.0)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
-
-
-
-

@@ -271,7 +271,11 @@ def test_phase2_parquet_schema_nan_invariants_and_backfill(tmp_path: Path) -> No
         elif t == 4:
             # Second replan
             assert row["replanned"] is True
-            assert row["plan_age"] == 0
+            assert row["steps_since_replan"] == 0
+            if row["step_idx"] == 0:
+                assert row["plan_age"] == 0
+            else:
+                assert row["plan_age"] >= 1
             assert math.isfinite(row["goal_cost"])
             assert math.isfinite(row["delta_goal_cost"])
             assert row["delta_goal_cost"] == pytest.approx(-2.5, abs=1e-4)

@@ -1,4 +1,4 @@
-"""CPU-only H1 clean failure-prediction calibration and evaluation from Parquet."""
+"""CPU-only H1-H3 & Phase 5-6 calibration and evaluation from Parquet."""
 
 from __future__ import annotations
 
@@ -228,11 +228,23 @@ def calibrate_time_varying_band(
     alpha: float,
     min_bin_count: int = 25,
 ) -> dict[str, Any]:
-    """Calibrate time-varying CP band per macro_step with N_{cal,t}^+ >= 25 tail pooling."""
+    """Calibrate trajectory-level time-varying CP band on D_cal^+.
+
+    Deduplicates step-dense signals to one value per (episode, macro_step) so
+    5x env-step logging does not defeat ``min_bin_count``, pools late macro-steps
+    with fewer than ``min_bin_count`` active clean-success episodes into a tail
+    bin, and calibrates a leave-one-episode-out standardized trajectory-max
+    multiplier so episode-level false-alarm rate targets ``alpha``.
+    """
     if "macro_step" not in cal_pos_df.columns:
         raise KeyError("Dataframe must contain 'macro_step' for time-varying CP band.")
 
-    valid = cal_pos_df[np.isfinite(cal_pos_df[signal])].copy()
+    work = cal_pos_df
+    if "_ep_uid" not in work.columns:
+        work = work.copy()
+        work["_ep_uid"] = _episode_uid_series(work)
+
+    valid = work[np.isfinite(work[signal])].copy()
     if valid.empty:
         return {
             "signal": signal,
@@ -241,40 +253,119 @@ def calibrate_time_varying_band(
             "tail_start_macro_step": None,
             "thresholds_by_macro_step": {},
             "tail_threshold": float("nan"),
+            "tail_bin_count": 0,
             "bin_counts": {},
+            "q_traj": float("nan"),
         }
 
-    counts = valid.groupby("macro_step")[signal].count().sort_index()
-    thresholds: dict[int, float] = {}
-    bin_counts: dict[int, int] = {}
-    tail_steps: list[int] = []
+    # 1. Deduplicate to one score per (episode, macro_step) using macro-step max.
+    ep_macro = (
+        valid.groupby(["_ep_uid", "macro_step"], sort=False)[signal]
+        .max()
+        .reset_index()
+    )
 
-    # Pool all late steps t >= t_tail where active clean-success count < min_bin_count
+    # 2. Count unique active clean-success episodes per macro_step and pool tail.
+    counts = ep_macro.groupby("macro_step")["_ep_uid"].nunique().sort_index()
     tail_start: int | None = None
     for m_step, cnt in counts.items():
         if int(cnt) < min_bin_count:
             tail_start = int(m_step)
             break
 
-    for m_step in counts.index:
-        m_int = int(m_step)
-        if tail_start is not None and m_int >= tail_start:
-            tail_steps.append(m_int)
-        else:
-            vals = valid.loc[valid["macro_step"] == m_int, signal].to_numpy(dtype=np.float64)
-            thresholds[m_int] = conformal_quantile(vals, alpha)
-            bin_counts[m_int] = int(len(vals))
+    ep_macro["_bin"] = np.where(
+        (tail_start is not None) & (ep_macro["macro_step"] >= tail_start),
+        -1,
+        ep_macro["macro_step"].astype(int),
+    )
 
+    # 3. Compute per-bin mean and std with a safe scale floor.
+    all_vals = ep_macro[signal].to_numpy(dtype=np.float64)
+    global_std = float(np.std(all_vals))
+    scale_floor = (
+        max(1e-6, 0.05 * global_std)
+        if np.isfinite(global_std) and global_std > 0
+        else 1e-6
+    )
+
+    bin_stats: dict[int, tuple[float, float, int]] = {}
+    for b_id, grp in ep_macro.groupby("_bin", sort=True):
+        vals = grp[signal].to_numpy(dtype=np.float64)
+        mu = float(np.mean(vals))
+        sd = float(np.std(vals, ddof=1)) if len(vals) > 1 else global_std
+        if not np.isfinite(sd) or sd < scale_floor:
+            sd = scale_floor
+        bin_stats[int(b_id)] = (mu, sd, int(len(vals)))
+
+    ep_uids = ep_macro["_ep_uid"].unique()
+    if len(ep_uids) < 2:
+        thresholds: dict[int, float] = {}
+        bin_counts: dict[int, int] = {}
+        tail_threshold = float("nan")
+        tail_count = 0
+        for b_id, grp in ep_macro.groupby("_bin", sort=True):
+            q_val = conformal_quantile(grp[signal].to_numpy(dtype=np.float64), alpha)
+            if int(b_id) == -1:
+                tail_threshold = q_val
+                tail_count = int(len(grp))
+            else:
+                thresholds[int(b_id)] = q_val
+                bin_counts[int(b_id)] = int(len(grp))
+        return {
+            "signal": signal,
+            "alpha": float(alpha),
+            "min_bin_count": int(min_bin_count),
+            "tail_start_macro_step": tail_start,
+            "thresholds_by_macro_step": thresholds,
+            "tail_threshold": float(tail_threshold),
+            "tail_bin_count": tail_count,
+            "bin_counts": bin_counts,
+            "q_traj": float("nan"),
+        }
+
+    # 4. Leave-one-episode-out standardized trajectory maxima for trajectory-level CP.
+    bin_n: dict[int, int] = {}
+    bin_sum: dict[int, float] = {}
+    bin_sq: dict[int, float] = {}
+    for b_id, grp in ep_macro.groupby("_bin", sort=False):
+        vals = grp[signal].to_numpy(dtype=np.float64)
+        bin_n[int(b_id)] = int(len(vals))
+        bin_sum[int(b_id)] = float(np.sum(vals))
+        bin_sq[int(b_id)] = float(np.sum(vals * vals))
+
+    traj_max_scores: list[float] = []
+    for _, ep_grp in ep_macro.groupby("_ep_uid", sort=False):
+        ep_z_scores: list[float] = []
+        for b_id, b_ep in ep_grp.groupby("_bin", sort=False):
+            b_int = int(b_id)
+            ev = b_ep[signal].to_numpy(dtype=np.float64)
+            rem_n = bin_n[b_int] - len(ev)
+            if rem_n >= 2:
+                rem_sum = bin_sum[b_int] - float(np.sum(ev))
+                rem_sq = bin_sq[b_int] - float(np.sum(ev * ev))
+                mu_loo = rem_sum / rem_n
+                var_loo = max((rem_sq - rem_n * mu_loo * mu_loo) / (rem_n - 1), 0.0)
+                sd_loo = max(math.sqrt(var_loo), scale_floor)
+            else:
+                mu_loo, sd_loo, _ = bin_stats[b_int]
+            ep_z_scores.extend(((ev - mu_loo) / sd_loo).tolist())
+        if ep_z_scores:
+            traj_max_scores.append(float(np.max(ep_z_scores)))
+
+    q_traj = conformal_quantile(np.asarray(traj_max_scores, dtype=np.float64), alpha)
+
+    thresholds = {}
+    bin_counts = {}
     tail_threshold = float("nan")
     tail_count = 0
-    if tail_steps:
-        tail_vals = valid.loc[
-            valid["macro_step"].isin(tail_steps), signal
-        ].to_numpy(dtype=np.float64)
-        tail_count = int(len(tail_vals))
-        # If pooled tail bin alone still has < min_bin_count and non-tail bins exist,
-        # keep pooled tail bin quantile (safe finite-sample fallback on small smoke sets).
-        tail_threshold = conformal_quantile(tail_vals, alpha)
+    for b_id, (mu, sd, cnt) in bin_stats.items():
+        thr = float(mu + q_traj * sd)
+        if b_id == -1:
+            tail_threshold = thr
+            tail_count = cnt
+        else:
+            thresholds[b_id] = thr
+            bin_counts[b_id] = cnt
 
     return {
         "signal": signal,
@@ -285,6 +376,7 @@ def calibrate_time_varying_band(
         "tail_threshold": float(tail_threshold),
         "tail_bin_count": tail_count,
         "bin_counts": bin_counts,
+        "q_traj": float(q_traj),
     }
 
 
@@ -514,6 +606,7 @@ def evaluate_signal_h1(
             "tail_start_macro_step": tv_cal["tail_start_macro_step"],
             "tail_threshold": tv_cal["tail_threshold"],
             "tail_bin_count": tv_cal.get("tail_bin_count", 0),
+            "q_traj": tv_cal.get("q_traj", float("nan")),
             "thresholds_by_macro_step": {
                 str(k): v for k, v in tv_cal["thresholds_by_macro_step"].items()
             },
@@ -803,6 +896,7 @@ def evaluate_h2_condition(
                 "alpha": float(alpha),
                 "tail_start_macro_step": tv_cal["tail_start_macro_step"],
                 "tail_threshold": tv_cal["tail_threshold"],
+                "q_traj": tv_cal.get("q_traj", float("nan")),
                 **tv_m,
                 "benign_ood_fpr": benign_fpr_tv,
                 "n_benign_ood_successes": int(succ_mask_tv.sum()),
@@ -941,13 +1035,15 @@ def compute_aucsc(
     *,
     budget_min: float | None = None,
     budget_max: float | None = None,
+    normalize_by_span: bool = True,
 ) -> float:
-    """Compute trapezoidal Area Under Success-Compute Curve (AUCSC) over normalized N_CEM.
+    """Compute span-normalized trapezoidal AUCSC over mean N_CEM.
 
-    X-axis ``mean_cem_calls`` is sorted and normalized to ``[0, 1]`` using
-    ``[budget_min, budget_max]`` (or ``[min(x), max(x)]``). Duplicate x values
-    are averaged before integration. Returns AUCSC in ``[0, 100]`` (same units
-    as ``sr_pcts``).
+    X-axis ``mean_cem_calls`` is sorted and normalized using ``[budget_min,
+    budget_max]`` (or ``[min(x), max(x)]``). Duplicate x values are averaged
+    before integration. When ``normalize_by_span=True``, returns the mean
+    success rate in ``[0, 100]`` over the strategy's covered compute range so
+    narrow-budget sweeps are not artificially penalized.
     """
     x = np.asarray(cem_calls, dtype=np.float64)
     y = np.asarray(sr_pcts, dtype=np.float64)
@@ -970,7 +1066,7 @@ def compute_aucsc(
     x_norm = (uniq_x - x_lo) / span
     raw_area = float(np.trapezoid(uniq_y, x_norm))
     norm_span = max(float(x_norm[-1] - x_norm[0]), 1e-9)
-    return float(raw_area / norm_span) if budget_min is None and budget_max is None else raw_area
+    return float(raw_area / norm_span) if normalize_by_span else raw_area
 
 
 def interpolate_frontier_sr(
@@ -1184,6 +1280,7 @@ def evaluate_h3_regime(
             [x["success_rate_pct"] for x in spts_sorted],
             budget_min=b_min,
             budget_max=b_max,
+            normalize_by_span=True,
         )
         mid_pt = min(
             spts_sorted,
@@ -1192,6 +1289,8 @@ def evaluate_h3_regime(
         strategies_summary[strat] = {
             "num_points": len(spts_sorted),
             "aucsc": aucsc,
+            "cem_min": float(spts_sorted[0]["mean_cem_calls"]),
+            "cem_max": float(spts_sorted[-1]["mean_cem_calls"]),
             "budget_50pct_point": mid_pt,
         }
 
@@ -1240,7 +1339,6 @@ def build_ledger_d_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-
 def build_table2_h3_rows(h3_summary: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract 50%-budget operating point per (regime, strategy) for Table 2."""
     rows: list[dict[str, Any]] = []
@@ -1279,14 +1377,15 @@ PHASE5_SCALAR_SIGNALS: tuple[str, ...] = (
     "s_1step",
     "s_plan_norm",
     "s_cos",
+    "goal_cost",
     "s_med_sub_w3",
     "s_med_sub_w5",
 )
 
 PHASE5_AND_GATES: dict[str, tuple[str, str]] = {
-    "and_s1_elite_std": ("s_1step", "elite_std"),
+    "and_s1_elite_std": ("s_1step", "elite_std_causal"),
     "and_s1_goal_cost": ("s_1step", "goal_cost_causal"),
-    "and_splan_elite_std": ("s_plan_norm", "elite_std"),
+    "and_splan_elite_std": ("s_plan_norm", "elite_std_causal"),
     "and_s1_progress_stall": ("s_1step", "progress_stall_causal"),
 }
 
@@ -1301,6 +1400,7 @@ def add_phase5_offline_signals(
     - ``s_med_sub_w3``, ``s_med_sub_w5``: ``s_1step_t - median(past w macro-steps)``,
       with ``0.0`` at the first finite macro-step of each episode.
     - ``goal_cost_causal``: forward-filled causal ``goal_cost`` per episode.
+    - ``elite_std_causal``: forward-filled causal ``elite_std`` per episode.
     - ``progress_stall_causal``: causal ``z_to_goal_dist`` delta across anchor
       steps (``step_idx == 0`` or finite ``s_1step``), falling back to
       ``delta_goal_cost`` if ``z_to_goal_dist`` is absent.
@@ -1329,6 +1429,11 @@ def add_phase5_offline_signals(
         out["goal_cost_causal"] = out.groupby("_ep_uid", sort=False)["goal_cost"].ffill()
     else:
         out["goal_cost_causal"] = np.nan
+
+    if "elite_std" in out.columns:
+        out["elite_std_causal"] = out.groupby("_ep_uid", sort=False)["elite_std"].ffill()
+    else:
+        out["elite_std_causal"] = np.nan
 
     if "z_to_goal_dist" in out.columns:
         out["progress_stall_causal"] = np.nan
@@ -1898,7 +2003,3 @@ def compare_models_h1_h2(
         "h1_rows": h1_rows,
         "h2_rows": h2_rows,
     }
-
-
-
-

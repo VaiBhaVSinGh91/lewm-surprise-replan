@@ -399,10 +399,17 @@ def test_h3_calibration_aucsc_frontier_and_bootstrap() -> None:
     """Verify H3 compute_aucsc, interpolate_frontier_sr, paired_bootstrap_delta, and regime eval."""
     import pandas as pd
 
-    # 1. Exact trapezoidal AUCSC
+    # 1. Exact trapezoidal AUCSC (span-normalized default + raw unnormalized option)
     assert compute_aucsc([2.0, 4.0], [20.0, 60.0]) == pytest.approx(40.0)
     assert compute_aucsc(
         [2.0, 4.0], [20.0, 60.0], budget_min=2.0, budget_max=6.0
+    ) == pytest.approx(40.0)
+    assert compute_aucsc(
+        [2.0, 4.0],
+        [20.0, 60.0],
+        budget_min=2.0,
+        budget_max=6.0,
+        normalize_by_span=False,
     ) == pytest.approx(20.0)
 
     # 2. Linear frontier interpolation
