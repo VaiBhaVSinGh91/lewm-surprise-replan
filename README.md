@@ -61,3 +61,75 @@ lewm-surprise-replan/
 │   ├── signals.py                # 1-step, plan-rollout, cosine, SIGReg shell drift, planner signals
 │   └── triggers.py               # Fixed-K, Random, Planner-Cost, Fixed-Surprise, AdaReP, Phase 5 gates
 └── tests/                        # 39-test pytest suite covering parity, determinism, and calibration
+```
+
+---
+
+## Quickstart & CPU Reproduction
+
+### 1. Environment Setup (Python 3.10+ / Windows or Linux)
+
+```bash
+pip install -r requirements.lock
+python -m pytest -q
+```
+
+### 2. Regenerate All Analysis Tables & Figures Locally (CPU, 0 GPU Hours)
+
+Every metric, table, and figure in `paper/main.pdf` and `REPORT.md` can be deterministically recomputed from the checked-in `results/` Parquet files:
+
+```bash
+# Phase 2 (H1): PushT-v1
+python scripts/analyze_results.py --mode h1 \
+  --parquet results/phase2_h1/pusht/steps.parquet \
+  --cal-seeds 0-99 --test-seeds 100-199 --env-label pusht \
+  --output-dir outputs/repro/h1_pusht
+
+# Phase 3 (H2): Distractor Robustness & Benign-OOD Audit
+python scripts/analyze_results.py --mode h2 \
+  --clean-parquet results/phase2_h1/pusht/steps.parquet \
+  --cal-seeds 0-99 --clean-test-seeds 100-199 --env-label pusht \
+  --phase3-dir results/phase3_h2/pusht \
+  --output-dir outputs/repro/h2_pusht
+
+# Phase 4 (H3): 100-Seed Adaptive Replanning Confirmation
+python scripts/analyze_results.py --mode h3 \
+  --phase4-dir results/phase4_h3/pusht_confirm --env-label pusht \
+  --output-dir outputs/repro/h3_confirm
+
+# Phase 5: Zero-Retraining Inference Fixes (Offline + Live)
+python scripts/analyze_results.py --mode phase5 \
+  --clean-parquet results/phase2_h1/pusht/steps.parquet \
+  --cal-seeds 0-99 --clean-test-seeds 100-199 --env-label pusht \
+  --phase3-dir results/phase3_h2/pusht \
+  --phase4-confirm-dir results/phase4_h3/pusht_confirm \
+  --phase5-live-dir results/phase5_fixes/pusht_live \
+  --output-dir outputs/repro/phase5
+
+# Phase 6: LeWM vs. Frozen DINO-WM Comparison
+python scripts/analyze_results.py --mode phase6 \
+  --lewm-h1-json results/phase2_h1/pusht/h1_analysis/h1_summary.json \
+  --lewm-h2-json results/phase3_h2/pusht/h2_analysis/h2_summary.json \
+  --dinowm-h1-json results/phase6_dinowm/pusht_clean/h1_analysis/h1_summary.json \
+  --dinowm-h2-json results/phase6_dinowm/pusht_h2/h2_analysis/h2_summary.json \
+  --output-dir outputs/repro/phase6
+```
+
+### 3. Running GPU Rollouts
+
+The complete GPU rollout suite was executed on Kaggle T4x2 GPUs via the sharded launcher `scripts/launch_dual_t4.py` and the self-contained notebooks in [`notebooks/`](notebooks/). See [`REPORT.md`](REPORT.md) for full experimental methodology and hardware diagnostics.
+
+---
+
+## Citation
+
+If you use this codebase, diagnostic protocol, or telemetry in your research, please cite:
+
+```bibtex
+@misc{singh2026lewmreplan,
+  title  = {Online Latent Surprise in LeWorldModel: Failure Prediction, Visual Distractor Fragility, and Compute-Matched Replanning},
+  author = {Singh, Vaibhav},
+  year   = {2026},
+  url    = {[https://github.com/VaiBhaVSinGh91/lewm-surprise-replan](https://github.com/VaiBhaVSinGh91/lewm-surprise-replan)}
+}
+```
