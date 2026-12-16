@@ -2,10 +2,11 @@
 
 **Failure Prediction, Visual Distractor Fragility, and Compute-Matched Replanning**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25289734.svg)](https://doi.org/10.5281/zenodo.25289734)
 [![Paper PDF](https://img.shields.io/badge/Paper-main.pdf-b31b1b.svg)](paper/main.pdf)
+[![HF Dataset](https://img.shields.io/badge/HuggingFace-Telemetry%20Dataset-ffd21e.svg)](https://huggingface.co/datasets/Vaikaen/lewm-surprise-replan-telemetry)
 [![Report](https://img.shields.io/badge/Technical%20Report-REPORT.md-0366d6.svg)](REPORT.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![HF Dataset](https://img.shields.io/badge/🤗%20Dataset-Telemetry-ffd21e.svg)](https://huggingface.co/datasets/<your-hf-username>/lewm-surprise-replan-telemetry)
 
 This repository contains the complete 6-phase experimental suite (>5,800 evaluated episodes), split-conformal analysis pipeline, Kaggle T4x2 evaluation notebooks, saved Parquet/JSON telemetry (`results/`), and compiled LaTeX paper (`paper/main.pdf`) studying runtime failure prediction (**H1**), visual distractor robustness and benign-OOD false alarms (**H2**), compute-matched adaptive replanning (**H3**), zero-retraining inference fixes (**Phase 5**), and architectural comparison between end-to-end **LeWM+SIGReg** (`quentinll/lewm-pusht`, `quentinll/lewm-reacher`) and frozen **DINO-WM** (`quentinll/dinowm_noprop-pusht`, **Phase 6**).
 
@@ -128,9 +129,11 @@ If you use this codebase, diagnostic protocol, or telemetry in your research, pl
 
 ```bibtex
 @misc{singh2026lewmreplan,
-  title  = {Online Latent Surprise in LeWorldModel: Failure Prediction, Visual Distractor Fragility, and Compute-Matched Replanning},
-  author = {Singh, Vaibhav},
-  year   = {2026},
-  url    = {[https://github.com/VaiBhaVSinGh91/lewm-surprise-replan](https://github.com/VaiBhaVSinGh91/lewm-surprise-replan)}
+  title     = {Online Latent Surprise in LeWorldModel: Failure Prediction, Visual Distractor Fragility, and Compute-Matched Replanning},
+  author    = {Singh, Vaibhav},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.25289734},
+  url       = {[https://doi.org/10.5281/zenodo.25289734](https://doi.org/10.5281/zenodo.25289734)}
 }
 ```

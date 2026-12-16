@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this codebase, diagnostic protocol, or telemetry, please cite the preprint below."
+type: software
+title: "Online Latent Surprise in LeWorldModel: Failure Prediction, Visual Distractor Fragility, and Compute-Matched Replanning"
+authors:
+  - family-names: Singh
+    given-names: Vaibhav
+doi: 10.5281/zenodo.25289734
+url: "https://github.com/VaiBhaVSinGh91/lewm-surprise-replan"
+repository-code: "https://github.com/VaiBhaVSinGh91/lewm-surprise-replan"
+license: MIT
+date-released: 2026-12-16
