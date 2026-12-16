@@ -5,6 +5,7 @@
 [![Paper PDF](https://img.shields.io/badge/Paper-main.pdf-b31b1b.svg)](paper/main.pdf)
 [![Report](https://img.shields.io/badge/Technical%20Report-REPORT.md-0366d6.svg)](REPORT.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![HF Dataset](https://img.shields.io/badge/🤗%20Dataset-Telemetry-ffd21e.svg)](https://huggingface.co/datasets/<your-hf-username>/lewm-surprise-replan-telemetry)
 
 This repository contains the complete 6-phase experimental suite (>5,800 evaluated episodes), split-conformal analysis pipeline, Kaggle T4x2 evaluation notebooks, saved Parquet/JSON telemetry (`results/`), and compiled LaTeX paper (`paper/main.pdf`) studying runtime failure prediction (**H1**), visual distractor robustness and benign-OOD false alarms (**H2**), compute-matched adaptive replanning (**H3**), zero-retraining inference fixes (**Phase 5**), and architectural comparison between end-to-end **LeWM+SIGReg** (`quentinll/lewm-pusht`, `quentinll/lewm-reacher`) and frozen **DINO-WM** (`quentinll/dinowm_noprop-pusht`, **Phase 6**).
 
